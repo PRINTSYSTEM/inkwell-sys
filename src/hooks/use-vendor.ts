@@ -18,6 +18,10 @@ import type {
   SettleVendorDebtRequest,
   SettleVendorDebtBatchItem,
   VendorDebtHistoryResponse,
+  VendorDebtSummaryResponse,
+  VendorDebtDetailParams,
+  VendorDebtAgingParams,
+  VendorDebtAgingResponse,
 } from "@/Schema/vendor.schema";
 import { API_SUFFIX } from "@/apis";
 import { normalizeParams } from "@/apis/util.api";
@@ -123,14 +127,89 @@ export const usePlateCountOptions = (enabled: boolean = true) => {
   });
 };
 
-// GET /vendors/{id}/debt/settlements
-export const useVendorDebtSettlements = (vendorId: number, enabled: boolean = true) => {
+export interface VendorDebtHistoryPaginate {
+  items?: VendorDebtHistoryResponse[];
+  page?: number;
+  size?: number;
+  total?: number;
+  totalPages?: number;
+}
+
+export type VendorDebtHistoryListResponse =
+  | VendorDebtHistoryPaginate
+  | VendorDebtHistoryResponse[];
+
+// GET /vendors/{id}/debt/summary
+export const useVendorDebtSummary = (vendorId: number, enabled: boolean = true) => {
   return useQuery({
-    queryKey: ["vendor-settlements", vendorId],
+    queryKey: ["vendor-debt-summary", vendorId],
     enabled: enabled && !!vendorId,
     queryFn: async () => {
-      const res = await apiRequest.get<VendorDebtHistoryResponse[]>(
-        API_SUFFIX.VENDOR_DEBT_SETTLEMENTS(vendorId)
+      const res = await apiRequest.get<VendorDebtSummaryResponse>(
+        API_SUFFIX.VENDOR_DEBT_SUMMARY(vendorId)
+      );
+      return res.data;
+    },
+  });
+};
+
+// GET /vendors/{id}/debt/detail
+export const useVendorDebtDetail = (
+  vendorId: number,
+  params?: VendorDebtDetailParams,
+  enabled: boolean = true
+) => {
+  const normalized = normalizeParams((params || {}) as Record<string, unknown>);
+  return useQuery({
+    queryKey: ["vendor-debt-detail", vendorId, normalized],
+    enabled: enabled && !!vendorId,
+    queryFn: async () => {
+      const res = await apiRequest.get<VendorDebtHistoryPaginate>(
+        API_SUFFIX.VENDOR_DEBT_DETAIL(vendorId),
+        { params: normalized }
+      );
+      return res.data;
+    },
+  });
+};
+
+// GET /vendors/debt-aging
+export const useVendorDebtAging = (
+  params?: VendorDebtAgingParams,
+  enabled: boolean = true
+) => {
+  const normalized = normalizeParams((params || {}) as Record<string, unknown>);
+  return useQuery({
+    queryKey: ["vendor-debt-aging", normalized],
+    enabled,
+    queryFn: async () => {
+      const res = await apiRequest.get<VendorDebtAgingResponse[]>(
+        API_SUFFIX.VENDOR_DEBT_AGING,
+        { params: normalized }
+      );
+      return res.data || [];
+    },
+  });
+};
+
+export interface VendorDebtSettlementsParams {
+  pageNumber?: number;
+  pageSize?: number;
+}
+
+// GET /vendors/{id}/debt/settlements
+export const useVendorDebtSettlements = (
+  vendorId: number,
+  params?: VendorDebtSettlementsParams,
+  enabled: boolean = true
+) => {
+  return useQuery({
+    queryKey: ["vendor-settlements", vendorId, params],
+    enabled: enabled && !!vendorId,
+    queryFn: async () => {
+      const res = await apiRequest.get<VendorDebtHistoryListResponse>(
+        API_SUFFIX.VENDOR_DEBT_SETTLEMENTS(vendorId),
+        { params }
       );
       return res.data;
     },
@@ -162,6 +241,9 @@ export const useSettleVendorDebt = () => {
       queryClient.invalidateQueries({ queryKey: ["ap-detail"] });
       queryClient.invalidateQueries({ queryKey: ["ap-detail-ledger"] });
       queryClient.invalidateQueries({ queryKey: ["vendor-settlements", id] });
+      queryClient.invalidateQueries({ queryKey: ["vendor-debt-summary", id] });
+      queryClient.invalidateQueries({ queryKey: ["vendor-debt-detail", id] });
+      queryClient.invalidateQueries({ queryKey: ["vendor-debt-aging"] });
       toast.success(data.message || "Tất toán công nợ thành công");
     },
   });
@@ -190,6 +272,9 @@ export const useSettleVendorDebtBatch = () => {
       queryClient.invalidateQueries({ queryKey: ["ap-detail"] });
       queryClient.invalidateQueries({ queryKey: ["ap-detail-ledger"] });
       queryClient.invalidateQueries({ queryKey: ["vendor-settlements"] });
+      queryClient.invalidateQueries({ queryKey: ["vendor-debt-summary"] });
+      queryClient.invalidateQueries({ queryKey: ["vendor-debt-detail"] });
+      queryClient.invalidateQueries({ queryKey: ["vendor-debt-aging"] });
       toast.success(data.message || `Tất toán hàng loạt thành công ${data.successCount} nhà cung cấp`);
     },
   });
@@ -218,6 +303,9 @@ export const useDeleteVendorDebtSettlement = () => {
       queryClient.invalidateQueries({ queryKey: ["ap-detail"] });
       queryClient.invalidateQueries({ queryKey: ["ap-detail-ledger"] });
       queryClient.invalidateQueries({ queryKey: ["vendor-settlements", vendorId] });
+      queryClient.invalidateQueries({ queryKey: ["vendor-debt-summary", vendorId] });
+      queryClient.invalidateQueries({ queryKey: ["vendor-debt-detail", vendorId] });
+      queryClient.invalidateQueries({ queryKey: ["vendor-debt-aging"] });
       toast.success("Hoàn tác tất toán công nợ thành công");
     },
   });
@@ -226,6 +314,8 @@ export const useDeleteVendorDebtSettlement = () => {
 export interface VendorOtherCostsParams {
   fromDate?: string;
   toDate?: string;
+  pageNumber?: number;
+  pageSize?: number;
 }
 
 // GET /vendors/{id}/debt/other-costs
@@ -238,7 +328,7 @@ export const useVendorOtherCosts = (
     queryKey: ["vendor-other-costs", vendorId, params],
     enabled: enabled && !!vendorId,
     queryFn: async () => {
-      const res = await apiRequest.get<VendorDebtHistoryResponse[]>(
+      const res = await apiRequest.get<VendorDebtHistoryListResponse>(
         API_SUFFIX.VENDOR_OTHER_COSTS(vendorId),
         { params }
       );
@@ -279,6 +369,9 @@ export const useCreateVendorOtherCost = () => {
       queryClient.invalidateQueries({ queryKey: ["ap-detail-ledger"] });
       queryClient.invalidateQueries({ queryKey: ["vendor-other-costs", vendorId] });
       queryClient.invalidateQueries({ queryKey: ["vendor-settlements", vendorId] });
+      queryClient.invalidateQueries({ queryKey: ["vendor-debt-summary", vendorId] });
+      queryClient.invalidateQueries({ queryKey: ["vendor-debt-detail", vendorId] });
+      queryClient.invalidateQueries({ queryKey: ["vendor-debt-aging"] });
       toast.success(data.message || "Ghi nhận chi phí khác vào công nợ thành công");
     },
     onError: (error: ApiError) => {
@@ -313,6 +406,9 @@ export const useDeleteVendorOtherCost = () => {
       queryClient.invalidateQueries({ queryKey: ["ap-detail-ledger"] });
       queryClient.invalidateQueries({ queryKey: ["vendor-other-costs", vendorId] });
       queryClient.invalidateQueries({ queryKey: ["vendor-settlements", vendorId] });
+      queryClient.invalidateQueries({ queryKey: ["vendor-debt-summary", vendorId] });
+      queryClient.invalidateQueries({ queryKey: ["vendor-debt-detail", vendorId] });
+      queryClient.invalidateQueries({ queryKey: ["vendor-debt-aging"] });
       toast.success("Xóa khoản chi phí khác thành công");
     },
     onError: (error: ApiError) => {

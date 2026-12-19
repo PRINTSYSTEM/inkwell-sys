@@ -42,6 +42,7 @@ import {
   useReprintDesign,
   useCancelDesign,
   useMarkDesignUrgent,
+  useToggleDesignReprint,
   useUpdateDesignCode,
 } from "@/hooks/use-design";
 import { useMaterialsByDesignType } from "@/hooks/use-material-type";
@@ -67,6 +68,7 @@ import {
   CheckCircle2,
   ArrowRight,
   RotateCcw,
+  Crown,
   FileSpreadsheet,
   Receipt,
   Truck,
@@ -392,12 +394,21 @@ export default function DesignDetailPage() {
   const cancelDesign = useCancelDesign();
   const markUrgentMutation = useMarkDesignUrgent();
   const [markingUrgent, setMarkingUrgent] = useState(false);
+  const toggleReprintMutation = useToggleDesignReprint();
+  const [togglingReprint, setTogglingReprint] = useState(false);
   const updateDesignCodeMutation = useUpdateDesignCode();
   const [editCodeDialogOpen, setEditCodeDialogOpen] = useState(false);
   const [newDesignCode, setNewDesignCode] = useState("");
   const [isNotesDialogOpen, setIsNotesDialogOpen] = useState(false);
 
   const isSaleOrAdmin = user?.role === ROLE.SALE || user?.role === ROLE.ADMIN;
+  const canToggleReprint =
+    user?.role === ROLE.ADMIN ||
+    user?.role === ROLE.MANAGER ||
+    user?.role === ROLE.DESIGN ||
+    user?.role === ROLE.DESIGN_LEAD ||
+    user?.role === ROLE.PROOFER ||
+    user?.role === ROLE.SALE;
 
   // Filter active materials or the currently selected material of this design (even if inactive)
   const filteredDropdownMaterials = useMemo(() => {
@@ -510,6 +521,23 @@ export default function DesignDetailPage() {
       // handled in hook
     } finally {
       setMarkingUrgent(false);
+    }
+  };
+
+  const handleToggleReprint = async () => {
+    if (!designId) return;
+    setTogglingReprint(true);
+    try {
+      const nextIsReprint = !Boolean((design as any)?.isReprint);
+      await toggleReprintMutation.mutate({
+        id: designId,
+        isReprint: nextIsReprint,
+      });
+      refetchDesign();
+    } catch {
+      // handled in hook
+    } finally {
+      setTogglingReprint(false);
     }
   };
 
@@ -1037,10 +1065,42 @@ export default function DesignDetailPage() {
                 </div>
 
                 {/* Status transition helper / Actions */}
-                {(canChangeStatus || canExportDocuments || canCompleteOrder || currentStatus === "confirmed_for_printing") && (
+                {(canChangeStatus || canExportDocuments || canCompleteOrder || canToggleReprint || currentStatus === "confirmed_for_printing") && (
                   <Card>
                     <CardHeader className="flex flex-row items-center justify-end space-y-0 pb-2">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {Boolean((design as any)?.customer?.isVip || (design as any)?.customerIsVip) && (
+                          <Badge className="h-8 gap-1.5 px-3 font-bold text-xs flex items-center bg-red-600 hover:bg-red-600 text-white shadow-md border-amber-300">
+                            <Crown className="h-3.5 w-3.5 text-amber-300 fill-amber-300" />
+                            <span>KHÁCH VIP</span>
+                          </Badge>
+                        )}
+                        {canToggleReprint && currentStatus !== "cancelled" && (
+                          Boolean((design as any)?.isReprint) ? (
+                            <Button
+                              size="sm"
+                              onClick={handleToggleReprint}
+                              disabled={togglingReprint}
+                              className="h-8 gap-1.5 px-3 font-bold text-xs bg-fuchsia-600 hover:bg-fuchsia-700 text-white shadow-md"
+                              title="Bấm để tắt nhãn Đơn in lại"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" />
+                              <span>ĐƠN IN LẠI (Bấm để tắt)</span>
+                            </Button>
+                          ) : (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={handleToggleReprint}
+                              disabled={togglingReprint}
+                              className="gap-1.5 h-8 font-semibold text-xs border-fuchsia-300 text-fuchsia-700 hover:bg-fuchsia-50 hover:text-fuchsia-800"
+                              title="Đánh dấu Đơn in lại để ưu tiên đẩy lên đầu danh sách chờ bình bài"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" />
+                              <span>Đơn in lại</span>
+                            </Button>
+                          )
+                        )}
                         {design?.isUrgent ? (
                           <Badge variant="destructive" className="h-8 gap-1.5 px-3 font-semibold text-xs flex items-center bg-red-600 hover:bg-red-600 text-white shadow-md border-red-500">
                             <Flame className="h-3.5 w-3.5 text-red-200 animate-bounce" />

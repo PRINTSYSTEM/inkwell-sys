@@ -34,6 +34,7 @@ import {
   MoreHorizontal,
   ChevronDown,
   ChevronRight,
+  Crown,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -881,9 +882,18 @@ export default function PrintOrdersPage() {
                       const thumbnail = formatImageUrl(rawThumbnail);
                       const fullImage = formatImageUrl(images[0]?.imageUrl || rawThumbnail);
                       const totalQty = po?.proofingOrder?.totalQuantity || po?.items?.[0]?.inputQty || 0;
+                      const isReprintFlag = Boolean((item as any).isReprint || (po as any)?.isReprint);
+                      const isVipCustomer = Boolean((item as any).customerIsVip || (po as any)?.customerIsVip);
 
                       return (
-                        <TableRow key={item.id} className="hover:bg-slate-50/70 transition-colors">
+                        <TableRow
+                          key={item.id}
+                          className={cn(
+                            "hover:bg-slate-50/70 transition-colors",
+                            isReprintFlag && "bg-fuchsia-50/50 hover:bg-fuchsia-100/50 border-l-4 border-l-fuchsia-600",
+                            !isReprintFlag && isVipCustomer && "bg-red-50/50 hover:bg-red-100/50 border-l-4 border-l-red-600"
+                          )}
+                        >
                           <TableCell className="text-center font-mono font-medium text-slate-400">
                             {index + 1}
                           </TableCell>
@@ -906,13 +916,28 @@ export default function PrintOrdersPage() {
                             </div>
                           </TableCell>
                           <TableCell className="font-mono font-bold text-slate-900">
-                            <button
-                              onClick={() => handleOpenProofingDetail(item)}
-                              className="text-blue-600 hover:underline cursor-pointer font-bold flex items-center gap-1"
-                              title="Xem chi tiết bình bài"
-                            >
-                              {proofingCode} <Eye className="h-3 w-3 text-blue-500" />
-                            </button>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <button
+                                onClick={() => handleOpenProofingDetail(item)}
+                                className={cn(
+                                  "hover:underline cursor-pointer font-bold flex items-center gap-1",
+                                  isVipCustomer ? "text-red-700" : "text-blue-600"
+                                )}
+                                title="Xem chi tiết bình bài"
+                              >
+                                {proofingCode} <Eye className="h-3 w-3 text-blue-500" />
+                              </button>
+                              {isReprintFlag && (
+                                <Badge className="bg-fuchsia-600 text-white text-[9px] font-bold px-1.5 py-0 border-none inline-flex items-center gap-0.5">
+                                  <RotateCcw className="h-2.5 w-2.5" /> IN LẠI
+                                </Badge>
+                              )}
+                              {isVipCustomer && (
+                                <Badge className="bg-red-600 text-white text-[9px] font-bold px-1.5 py-0 border-none inline-flex items-center gap-0.5">
+                                  <Crown className="h-2.5 w-2.5 text-amber-300 fill-amber-300" /> VIP
+                                </Badge>
+                              )}
+                            </div>
                           </TableCell>
                           <TableCell>
                             <Badge variant="outline" className={getDesignTypeBadgeStyle(po?.designType?.code)}>
@@ -985,27 +1010,48 @@ export default function PrintOrdersPage() {
                   const returnType = item.returnType || (po as any)?.returnType;
                   const returnTypeDisplayName = item.returnTypeDisplayName || (po as any)?.returnTypeDisplayName;
                   const isRedispatchedReturned = !!(returnReason || item.returnedAt || (po as any)?.returnedAt || returnType);
+                  const isReprintFlag = Boolean((item as any).isReprint || (po as any)?.isReprint);
+                  const isVipCustomer = Boolean((item as any).customerIsVip || (po as any)?.customerIsVip);
 
                   return (
                     <div
                       key={item.id}
                       className={cn(
                         "bg-white p-3 px-4 rounded-xl border transition-all space-y-2 shadow-2xs hover:shadow-md",
-                        isRedispatchedReturned
-                          ? "border-rose-300 border-l-4 border-l-rose-500 bg-rose-50/20"
-                          : "border-amber-300/90"
+                        isReprintFlag
+                          ? "border-fuchsia-300 border-l-4 border-l-fuchsia-600 bg-fuchsia-50/30"
+                          : isVipCustomer
+                            ? "border-red-300 border-l-4 border-l-red-600 bg-red-50/30"
+                            : isRedispatchedReturned
+                              ? "border-rose-300 border-l-4 border-l-rose-500 bg-rose-50/20"
+                              : "border-amber-300/90"
                       )}
                     >
                       {/* Top Row: Code + Design Type Badge + Status Badges */}
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           onClick={() => handleOpenProofingDetail(item)}
-                          className="font-mono text-base font-black text-blue-600 hover:text-blue-800 hover:underline cursor-pointer flex items-center gap-1"
+                          className={cn(
+                            "font-mono text-base font-black hover:underline cursor-pointer flex items-center gap-1",
+                            isVipCustomer ? "text-red-700 hover:text-red-800" : "text-blue-600 hover:text-blue-800"
+                          )}
                           title="Bấm để xem chi tiết bài bình"
                         >
                           <span>{proofingCode}</span>
                           <Eye className="h-4 w-4 text-blue-500 opacity-80" />
                         </button>
+
+                        {isReprintFlag && (
+                          <Badge className="bg-fuchsia-600 text-white font-black text-[10px] px-2 py-0.5 border-none inline-flex items-center gap-1 shadow-2xs">
+                            <RotateCcw className="h-3 w-3" /> ĐƠN IN LẠI
+                          </Badge>
+                        )}
+
+                        {isVipCustomer && (
+                          <Badge className="bg-red-600 text-white font-black text-[10px] px-2 py-0.5 border-none inline-flex items-center gap-1 shadow-2xs">
+                            <Crown className="h-3 w-3 text-amber-300 fill-amber-300" /> KHÁCH VIP
+                          </Badge>
+                        )}
 
                         {po?.designType?.name && (
                           <Badge variant="outline" className={cn("text-[11px] font-bold px-2.5 py-0.5 rounded-full border", getDesignTypeBadgeStyle(po?.designType?.code))}>
@@ -1239,6 +1285,8 @@ export default function PrintOrdersPage() {
                     const returnType = item.returnType || (po as any)?.returnType;
                     const returnTypeDisplayName = item.returnTypeDisplayName || (po as any)?.returnTypeDisplayName;
                     const isRedispatchedReturned = !!(returnReason || item.returnedAt || (po as any)?.returnedAt || returnType);
+                    const isReprintFlag = Boolean((item as any).isReprint || (po as any)?.isReprint);
+                    const isVipCustomer = Boolean((item as any).customerIsVip || (po as any)?.customerIsVip);
 
                     return (
                       <TableRow
@@ -1249,6 +1297,8 @@ export default function PrintOrdersPage() {
                         onDrop={(e) => handleDrop(e, item.id)}
                         className={cn(
                           "transition-colors border-b border-slate-100 hover:bg-slate-50/70",
+                          isReprintFlag && "bg-fuchsia-50/55 hover:bg-fuchsia-100/55 border-l-4 border-l-fuchsia-600",
+                          !isReprintFlag && isVipCustomer && "bg-red-50/55 hover:bg-red-100/55 border-l-4 border-l-red-600",
                           isDragged && "opacity-40 bg-slate-100",
                           isOver && "border-t-2 border-t-amber-500 bg-amber-50/60"
                         )}
@@ -1305,10 +1355,13 @@ export default function PrintOrdersPage() {
                         {/* Mã Bình bài */}
                         <TableCell className="py-2 px-2">
                           <div className="flex flex-col gap-0.5">
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
                               <button
                                 onClick={() => handleOpenProofingDetail(item)}
-                                className="font-mono text-sm font-bold text-blue-600 hover:underline cursor-pointer flex items-center gap-1"
+                                className={cn(
+                                  "font-mono text-sm font-bold hover:underline cursor-pointer flex items-center gap-1",
+                                  isVipCustomer ? "text-red-700" : "text-blue-600"
+                                )}
                                 title="Xem chi tiết bình bài"
                               >
                                 <span>{proofingCode}</span>
@@ -1320,6 +1373,16 @@ export default function PrintOrdersPage() {
                               >
                                 <Eye className="h-3.5 w-3.5" />
                               </button>
+                              {isReprintFlag && (
+                                <Badge className="bg-fuchsia-600 text-white text-[9px] font-bold px-1.5 py-0 border-none inline-flex items-center gap-0.5">
+                                  <RotateCcw className="h-2.5 w-2.5" /> IN LẠI
+                                </Badge>
+                              )}
+                              {isVipCustomer && (
+                                <Badge className="bg-red-600 text-white text-[9px] font-bold px-1.5 py-0 border-none inline-flex items-center gap-0.5">
+                                  <Crown className="h-2.5 w-2.5 text-amber-300 fill-amber-300" /> VIP
+                                </Badge>
+                              )}
                             </div>
                             <Badge className="bg-blue-50 text-blue-600 border border-blue-200 font-medium text-[10.5px] rounded-full px-2.5 py-0.5 w-fit inline-flex items-center gap-1">
                               <Clock className="h-3 w-3 text-blue-500 shrink-0" />
@@ -1565,6 +1628,8 @@ export default function PrintOrdersPage() {
                               const returnReason = item.returnReason || po?.returnReason || (po as any)?.lastReturnReason;
                               const returnType = item.returnType || (po as any)?.returnType;
                               const isRedispatchedReturned = !!(returnReason || item.returnedAt || (po as any)?.returnedAt || returnType);
+                              const isReprintFlag = Boolean((item as any).isReprint || (po as any)?.isReprint);
+                              const isVipCustomer = Boolean((item as any).customerIsVip || (po as any)?.customerIsVip);
 
                               const isPendingMaterial = !!(item.isPendingMaterials || item.expectedPaperDate || item.expectedMaterialAt);
                               const materialDate = item.expectedPaperDate || item.expectedMaterialAt;
@@ -1604,6 +1669,8 @@ export default function PrintOrdersPage() {
                                   onClick={() => handleToggleSelectNotQueued(item.id)}
                                   className={cn(
                                     "cursor-pointer transition-colors border-b border-slate-100 hover:bg-slate-50/70",
+                                    isReprintFlag && !isSelected && "bg-fuchsia-50/55 hover:bg-fuchsia-100/55 border-l-4 border-l-fuchsia-600",
+                                    !isReprintFlag && isVipCustomer && !isSelected && "bg-red-50/55 hover:bg-red-100/55 border-l-4 border-l-red-600",
                                     isSelected && "bg-amber-50/40 hover:bg-amber-50/60"
                                   )}
                                 >
@@ -1644,10 +1711,13 @@ export default function PrintOrdersPage() {
                                   {/* Mã bình bài */}
                                   <TableCell className="py-2 px-2" onClick={(e) => e.stopPropagation()}>
                                     <div className="flex flex-col gap-0.5">
-                                      <div className="flex items-center gap-1.5">
+                                      <div className="flex items-center gap-1.5 flex-wrap">
                                         <button
                                           onClick={() => handleOpenProofingDetail(item)}
-                                          className="font-mono text-sm font-bold text-blue-600 hover:underline cursor-pointer flex items-center gap-1"
+                                          className={cn(
+                                            "font-mono text-sm font-bold hover:underline cursor-pointer flex items-center gap-1",
+                                            isVipCustomer ? "text-red-700" : "text-blue-600"
+                                          )}
                                           title="Xem chi tiết bình bài"
                                         >
                                           <span>{proofingCode}</span>
@@ -1659,6 +1729,16 @@ export default function PrintOrdersPage() {
                                         >
                                           <Eye className="h-3.5 w-3.5" />
                                         </button>
+                                        {isReprintFlag && (
+                                          <Badge className="bg-fuchsia-600 text-white text-[9px] font-bold px-1.5 py-0 border-none inline-flex items-center gap-0.5">
+                                            <RotateCcw className="h-2.5 w-2.5" /> IN LẠI
+                                          </Badge>
+                                        )}
+                                        {isVipCustomer && (
+                                          <Badge className="bg-red-600 text-white text-[9px] font-bold px-1.5 py-0 border-none inline-flex items-center gap-0.5">
+                                            <Crown className="h-2.5 w-2.5 text-amber-300 fill-amber-300" /> VIP
+                                          </Badge>
+                                        )}
                                       </div>
 
                                       {/* Sub-badge under code */}

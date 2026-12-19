@@ -2,7 +2,7 @@ import { useState } from "react";
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ArrowLeft, Box, Edit, Upload, AlertCircle, Trash2, History } from "lucide-react";
+import { ArrowLeft, Box, Edit, Upload, AlertCircle, Trash2, History, CheckCircle2 } from "lucide-react";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -44,6 +44,9 @@ interface DetailHeaderProps {
   handleSaveField: () => void;
   onDeleteClick?: () => void;
   isDeleting?: boolean;
+  canCompleteEmptyOrder?: boolean;
+  onCompleteEmptyClick?: () => void;
+  isCompletingEmpty?: boolean;
   onUpdateCompletedAt?: (completedAt: string | null) => Promise<void>;
   isAuthorizedForVisibility?: boolean;
   isTogglingVisibility?: boolean;
@@ -74,6 +77,9 @@ export function DetailHeader({
   handleSaveField,
   onDeleteClick,
   isDeleting = false,
+  canCompleteEmptyOrder = false,
+  onCompleteEmptyClick,
+  isCompletingEmpty = false,
   onUpdateCompletedAt,
   isAuthorizedForVisibility = false,
   isTogglingVisibility = false,
@@ -407,17 +413,32 @@ export function DetailHeader({
           </div>
         </>
       )}
-      {isEmptyOrder && isProofer && (
-        <Button
-          variant="destructive"
-          size="sm"
-          className="gap-1.5 h-8 text-xs bg-destructive text-destructive-foreground hover:bg-destructive/90 shadow-sm"
-          onClick={onDeleteClick}
-          disabled={isDeleting}
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-          Xóa bình bài
-        </Button>
+      {isEmptyOrder && (canCompleteEmptyOrder || isProofer) && (
+        <div className="flex items-center gap-2">
+          {canCompleteEmptyOrder && onCompleteEmptyClick && (
+            <Button
+              size="sm"
+              className="gap-1.5 h-8 text-xs bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm"
+              onClick={onCompleteEmptyClick}
+              disabled={isCompletingEmpty}
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              Hoàn thành bài rỗng
+            </Button>
+          )}
+          {isProofer && (
+            <Button
+              variant="destructive"
+              size="sm"
+              className="gap-1.5 h-8 text-xs bg-destructive text-destructive-foreground hover:bg-destructive/90 shadow-sm"
+              onClick={onDeleteClick}
+              disabled={isDeleting}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Xóa bình bài
+            </Button>
+          )}
+        </div>
       )}
     </div>
   );

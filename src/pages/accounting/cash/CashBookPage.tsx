@@ -9,6 +9,7 @@ import { addDays } from "date-fns";
 import type { DateRange } from "react-day-picker";
 
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import {
   Table,
   TableBody,
@@ -104,13 +105,65 @@ export default function CashBookPage() {
   const error = bookType === "cash" ? cashError : bankError;
   const refetch = bookType === "cash" ? refetchCash : refetchBank;
 
+  const getVoucherTypeBadge = (voucherType: string | null | undefined) => {
+    const voucherTypeLower = voucherType?.toLowerCase() || "";
+    if (
+      voucherTypeLower === "vendor_payment" ||
+      voucherTypeLower === "vendorpayment"
+    ) {
+      return (
+        <Badge
+          variant="outline"
+          className="mt-0.5 w-fit bg-amber-50 text-amber-700 border-amber-200 text-[10px] px-1.5 py-0 font-medium"
+        >
+          Phiếu chi NCC
+        </Badge>
+      );
+    }
+    if (
+      voucherTypeLower.includes("receipt") ||
+      voucherTypeLower === "receipt"
+    ) {
+      return (
+        <Badge
+          variant="outline"
+          className="mt-0.5 w-fit bg-emerald-50 text-emerald-700 border-emerald-200 text-[10px] px-1.5 py-0 font-medium"
+        >
+          Phiếu thu
+        </Badge>
+      );
+    }
+    if (
+      voucherTypeLower.includes("payment") ||
+      voucherTypeLower === "payment"
+    ) {
+      return (
+        <Badge
+          variant="outline"
+          className="mt-0.5 w-fit bg-rose-50 text-rose-700 border-rose-200 text-[10px] px-1.5 py-0 font-medium"
+        >
+          Phiếu chi
+        </Badge>
+      );
+    }
+    return null;
+  };
+
   const handleVoucherClick = (
     voucherType: string | null | undefined,
     voucherId: number | undefined
   ) => {
+    const voucherTypeLower = voucherType?.toLowerCase() || "";
+    if (
+      voucherTypeLower === "vendor_payment" ||
+      voucherTypeLower === "vendorpayment"
+    ) {
+      navigate("/accounting/vendor-payments");
+      return;
+    }
+
     if (!voucherId) return;
 
-    const voucherTypeLower = voucherType?.toLowerCase() || "";
     if (
       voucherTypeLower.includes("receipt") ||
       voucherTypeLower === "receipt"
@@ -336,7 +389,10 @@ export default function CashBookPage() {
                         {entry.date ? formatDate(entry.date) : "—"}
                       </TableCell>
                       <TableCell className="font-mono text-xs font-bold text-slate-800">
-                        {entry.voucherCode || "—"}
+                        <div className="flex flex-col">
+                          <span>{entry.voucherCode || "—"}</span>
+                          {getVoucherTypeBadge(entry.voucherType)}
+                        </div>
                       </TableCell>
                       <TableCell className="text-xs text-slate-700">{entry.description || "—"}</TableCell>
                       <TableCell className="text-xs font-medium text-slate-700">{entry.objectName || "—"}</TableCell>

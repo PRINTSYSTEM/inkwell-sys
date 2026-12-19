@@ -26,6 +26,8 @@ import {
   Copy,
   Check,
   Package,
+  AlertTriangle,
+  Crown,
 } from "lucide-react";
 import {
   Select,
@@ -53,6 +55,7 @@ import { downloadFile } from "@/lib/download-utils";
 import { QuantityCell } from "./QuantityCell";
 import { cn, formatImageUrl } from "@/lib/utils";
 import { format } from "date-fns";
+import { useToggleCustomerVip } from "@/hooks/use-customer";
 
 function HoverInfoCopy({ value, label }: { value: string; label: string }) {
   const [copied, setCopied] = React.useState(false);
@@ -151,6 +154,34 @@ export function DetailDesignsListCard({
 }: DetailDesignsListCardProps) {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const toggleVipMutation = useToggleCustomerVip();
+  const [togglingVipPodId, setTogglingVipPodId] = React.useState<number | null>(null);
+
+  const handleTogglePodVip = async (pod: any, isCurrentlyVip: boolean, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const customerId =
+      pod.design?.customer?.id ??
+      pod.design?.customerId ??
+      pod.customerId ??
+      null;
+    const designId = pod.design?.id ?? pod.designId ?? null;
+    if (!customerId && !designId) {
+      toast.error("Không tìm thấy thông tin khách hàng của thiết kế này");
+      return;
+    }
+    setTogglingVipPodId(pod.id);
+    try {
+      await toggleVipMutation.mutateAsync({
+        customerId,
+        designId,
+        isVip: !isCurrentlyVip,
+      });
+    } catch {
+      // Handled in mutation onError
+    } finally {
+      setTogglingVipPodId(null);
+    }
+  };
   const highlightDesignIds = React.useMemo(() => {
     const raw = searchParams.get("highlightDesignId");
     if (!raw) return [];
@@ -294,23 +325,69 @@ export function DetailDesignsListCard({
               ) : (
                 orderDesigns.map((pod, index) => {
                   const isHighlighted = pod.design?.id ? highlightDesignIds.includes(pod.design.id) : false;
+                  const isPodReprint = Boolean(pod.isReprint || pod.design?.isReprint);
+                  const isPodVip = Boolean(
+                    pod.customerIsVip || pod.design?.customerIsVip || pod.design?.customer?.isVip,
+                  );
                   const podIsDecal = pod.design?.designType?.name?.toLowerCase().includes("decal") ||
                                      pod.design?.materialType?.name?.toLowerCase().includes("decal");
-                  const isBo = podIsDecal && pod.design?.sidesClassification === "two_side";
-                  const allocations = (pod.proofingAllocations || pod.design?.proofingAllocations || [])
-                    .filter((alloc: any) => alloc.proofingOrderId !== order?.id);
+                  const isBo =
+                    Boolean(pod.isDecalSet) ||
+                    (podIsDecal && pod.design?.sidesClassification === "two_side");
+                  const unitLabel = isBo ? "bộ" : "con";
+                  const orderedQty: number | null =
+                    typeof pod.orderedQty === "number" ? pod.orderedQty : null;
+                  const proofedQtyTotal: number | null =
+                    typeof pod.proofedQtyTotal === "number" ? pod.proofedQtyTotal : null;
+                  const unproofedQty: number =
+                    typeof pod.unproofedQty === "number" ? Math.max(0, pod.unproofedQty) : 0;
+                  const allAllocations =
+                    pod.proofingAllocations || pod.design?.proofingAllocations || [];
+                  const allocations = allAllocations.filter(
+                    (alloc: any) => alloc.proofingOrderId !== order?.id,
+                  );
+                  const formatProofingStatusLabel = (status?: string | null) => {
+                    switch (status) {
+                      case "completed":
+                        return "Hoàn thành";
+                      case "not_completed":
+                        return "Chưa hoàn thành";
+                      case "paused":
+                        return "Tạm dừng";
+                      case "production_returned":
+                        return "SX trả về";
+                      case "cancelled":
+                        return "Đã hủy";
+                      default:
+                        return status || "";
+                    }
+                  };
                   const fullInfo = (
                     <div className="space-y-2 text-sm max-w-md">
                       <div className="font-semibold text-base border-b pb-2 flex flex-col gap-1 w-full">
-                        <div className="flex items-center justify-between gap-4">
+                        <div className="flex items-center justify-between gap-2">
                           <div className="min-w-0 break-words flex-1 leading-snug">
                             {pod.design?.designName}
                           </div>
-                          {pod.isUrgent && (
-                            <span className="bg-red-100 text-red-800 dark:bg-red-950/40 dark:text-red-400 text-[10px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wide border border-red-300 shrink-0">
-                              Gấp
-                            </span>
-                          )}
+                          <div className="flex items-center gap-1 shrink-0">
+                            {isPodReprint && (
+                              <span className="bg-orange-600 text-white text-[10px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wide inline-flex items-center gap-0.5">
+                                <RotateCcw className="h-2.5 w-2.5" />
+                                In lại
+                              </span>
+                            )}
+                            {pod.isUrgent && (
+                              <span className="bg-red-100 text-red-800 dark:bg-red-950/40 dark:text-red-400 text-[10px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wide border border-red-300">
+                                Gấp
+                              </span>
+                            )}
+                            {isPodVip && (
+                              <span className="bg-red-600 text-white text-[10px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wide inline-flex items-center gap-0.5">
+                                <Crown className="h-2.5 w-2.5 text-amber-300 fill-amber-300" />
+                                VIP
+                              </span>
+                            )}
+                          </div>
                         </div>
                         {pod.design?.customer && (
                           <div className="text-muted-foreground font-normal text-sm break-words w-full">
@@ -484,6 +561,75 @@ export function DetailDesignsListCard({
                       </div>
                     </div>
 
+                    {/* Tiến độ bình bài (Tổng đặt / Đã bình / Chưa bình) */}
+                    {(orderedQty != null || proofedQtyTotal != null || unproofedQty > 0) && (
+                      <div className="pt-2 border-t space-y-1.5 text-xs">
+                        <div className="font-semibold text-[10px] text-muted-foreground uppercase tracking-wider">
+                          Tiến độ bình bài{isBo ? " (Decal bộ 2 mặt)" : ""}:
+                        </div>
+                        <div className="grid grid-cols-3 gap-1.5 rounded-md border bg-muted/30 p-2 text-center">
+                          <div>
+                            <div className="text-[10px] text-muted-foreground">Tổng đặt</div>
+                            <div className="font-bold text-foreground tabular-nums">
+                              {orderedQty != null ? orderedQty.toLocaleString("vi-VN") : "—"}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-muted-foreground">Đã bình</div>
+                            <div className="font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                              {proofedQtyTotal != null ? proofedQtyTotal.toLocaleString("vi-VN") : "—"}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-muted-foreground">Chưa bình</div>
+                            <div
+                              className={cn(
+                                "font-bold tabular-nums",
+                                unproofedQty > 0
+                                  ? "text-amber-700 dark:text-amber-400"
+                                  : "text-muted-foreground",
+                              )}
+                            >
+                              {unproofedQty.toLocaleString("vi-VN")}
+                            </div>
+                          </div>
+                        </div>
+                        {allAllocations.length > 0 && (
+                          <div className="space-y-1 pt-0.5">
+                            {allAllocations.map((alloc: any, idx: number) => {
+                              const sideLabel =
+                                alloc.side === "front"
+                                  ? "Mặt trước"
+                                  : alloc.side === "back"
+                                    ? "Mặt sau"
+                                    : isBo
+                                      ? "Cả 2 mặt"
+                                      : "";
+                              const statusText = formatProofingStatusLabel(alloc.proofingOrderStatus);
+                              return (
+                                <div
+                                  key={idx}
+                                  className="flex items-center justify-between gap-2 text-[11px]"
+                                >
+                                  <span className="font-mono font-semibold text-blue-600 dark:text-blue-400">
+                                    {alloc.proofingOrderCode || `Bài #${alloc.proofingOrderId}`}
+                                    {alloc.proofingOrderId === order?.id ? " (bài này)" : ""}
+                                  </span>
+                                  <span className="text-muted-foreground">
+                                    <strong className="text-foreground tabular-nums">
+                                      {(alloc.quantityTaken ?? 0).toLocaleString("vi-VN")}
+                                    </strong>
+                                    {sideLabel ? ` · ${sideLabel}` : ""}
+                                    {statusText ? ` · ${statusText}` : ""}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     {/* Full Specifications */}
                     {(() => {
                       const specs = getSpecificationBadges({
@@ -540,7 +686,16 @@ export function DetailDesignsListCard({
                     <HoverCardTrigger asChild>
                       <TableRow
                         ref={isHighlighted ? rowRef : undefined}
-                        className={`min-h-[44px] transition-all duration-300 ${isHighlighted ? "bg-emerald-100/90 dark:bg-emerald-950/40 ring-2 ring-emerald-400/60 shadow-[inset_4px_0_0_0_#10b981] animate-pulse" : ""}`}
+                        className={cn(
+                          "min-h-[44px] transition-all duration-300",
+                          isHighlighted
+                            ? "bg-emerald-100/90 dark:bg-emerald-950/40 ring-2 ring-emerald-400/60 shadow-[inset_4px_0_0_0_#10b981] animate-pulse"
+                            : isPodReprint
+                              ? "bg-orange-50/70 dark:bg-orange-950/25 shadow-[inset_4px_0_0_0_#ea580c]"
+                              : isPodVip
+                                ? "bg-red-50/70 dark:bg-red-950/25 shadow-[inset_4px_0_0_0_#dc2626]"
+                                : "",
+                        )}
                       >
                          <TableCell className="px-1 py-1 text-center w-8">
                            <p className="text-xs text-muted-foreground font-medium">
@@ -587,13 +742,57 @@ export function DetailDesignsListCard({
                         </TableCell>
                         <TableCell className="px-2 py-1">
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            <p className="font-medium text-xs">
+                            <p
+                              className={cn(
+                                "font-medium text-xs",
+                                isPodVip && "text-red-700 dark:text-red-400 font-bold",
+                                isPodReprint && !isPodVip && "text-orange-800 dark:text-orange-300 font-bold",
+                              )}
+                            >
                               {highlightText(pod.design?.code || "", highlightSearchTerm)}
                             </p>
+                            {isPodReprint && (
+                              <span className="bg-orange-600 text-white text-[9px] px-1 py-0.5 rounded font-bold uppercase tracking-wide shrink-0 inline-flex items-center gap-0.5">
+                                <RotateCcw className="h-2.5 w-2.5" />
+                                In lại
+                              </span>
+                            )}
                             {pod.isUrgent && (
                               <span className="bg-red-500 text-white text-[9px] px-1 py-0.5 rounded font-bold uppercase tracking-wide shrink-0">
                                 Gấp
                               </span>
+                            )}
+                            {isPodVip ? (
+                              <button
+                                type="button"
+                                onClick={(e) => handleTogglePodVip(pod, true, e)}
+                                disabled={togglingVipPodId === pod.id}
+                                className="bg-red-600 hover:bg-red-700 text-white text-[9px] px-1 py-0.5 rounded font-bold uppercase tracking-wide shrink-0 inline-flex items-center gap-0.5 cursor-pointer disabled:opacity-60"
+                                title="Bấm để bỏ đánh dấu Khách hàng VIP"
+                              >
+                                {togglingVipPodId === pod.id ? (
+                                  <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                                ) : (
+                                  <Crown className="h-2.5 w-2.5 text-amber-300 fill-amber-300" />
+                                )}
+                                VIP
+                              </button>
+                            ) : (
+                              (pod.design?.customer?.id || pod.design?.customerId || pod.customerId || pod.design?.id || pod.designId) && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => handleTogglePodVip(pod, false, e)}
+                                  disabled={togglingVipPodId === pod.id}
+                                  className="text-muted-foreground/60 hover:text-red-600 hover:bg-red-50 p-0.5 rounded shrink-0 transition-colors cursor-pointer disabled:opacity-60"
+                                  title="Đánh dấu khách hàng của thiết kế này là VIP"
+                                >
+                                  {togglingVipPodId === pod.id ? (
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                  ) : (
+                                    <Crown className="h-3 w-3" />
+                                  )}
+                                </button>
+                              )
                             )}
                             {isBo && pod.side === "front" && (
                               <span className="bg-blue-600 text-white text-[9px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wide shrink-0">
@@ -633,6 +832,36 @@ export function DetailDesignsListCard({
                             }
                             updatingDesignId={updatingDesignId}
                           />
+                          {unproofedQty > 0 ? (
+                            <div className="mt-1 flex flex-col gap-0.5">
+                              <span
+                                className="inline-flex items-center gap-1 w-fit rounded bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-700 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300 whitespace-nowrap"
+                                title={
+                                  orderedQty != null
+                                    ? `Tổng đặt ${orderedQty.toLocaleString("vi-VN")}, đã bình ${(proofedQtyTotal ?? 0).toLocaleString("vi-VN")}, còn ${unproofedQty.toLocaleString("vi-VN")} ${unitLabel} chưa bình`
+                                    : undefined
+                                }
+                              >
+                                <AlertTriangle className="h-3 w-3 shrink-0" />
+                                Còn {unproofedQty.toLocaleString("vi-VN")} {unitLabel} chưa bình
+                              </span>
+                              {orderedQty != null && orderedQty > 0 && (
+                                <span className="text-[10px] text-muted-foreground whitespace-nowrap tabular-nums">
+                                  Đặt: {orderedQty.toLocaleString("vi-VN")}
+                                  {proofedQtyTotal != null
+                                    ? ` · Đã bình: ${proofedQtyTotal.toLocaleString("vi-VN")}`
+                                    : ""}
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            orderedQty != null &&
+                            orderedQty > (pod.quantity ?? 0) && (
+                              <div className="mt-1 text-[10px] text-muted-foreground whitespace-nowrap tabular-nums">
+                                Đặt: {orderedQty.toLocaleString("vi-VN")} · Đã bình đủ
+                              </div>
+                            )
+                          )}
                           {allocations && allocations.length > 0 && (
                             <div className="mt-1.5 space-y-1 border-t border-dashed pt-1.5 text-[11px] text-muted-foreground">
                               {allocations.map((alloc: any, idx: number) => {

@@ -63,6 +63,16 @@ import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
   useProofingOrder,
   useUploadProofingFile,
   useUploadProofingImage,
@@ -82,6 +92,7 @@ import {
   useRejectDesignFromProofingOrder,
   proofingKeys,
   useDeleteProofingOrder,
+  useCompleteProofingOrder,
   useUpdateProofingOrderScheduleStatus,
   useUpdateProofingDeliveryVisibility,
 } from "@/hooks/use-proofing-order";
@@ -432,6 +443,7 @@ export default function ProofingOrderDetailPage() {
   const [isConfirmRemoveDesignDialogOpen, setIsConfirmRemoveDesignDialogOpen] =
     useState(false);
   const [isConfirmDeleteDialogOpen, setIsConfirmDeleteDialogOpen] = useState(false);
+  const [isConfirmCompleteEmptyDialogOpen, setIsConfirmCompleteEmptyDialogOpen] = useState(false);
   const [removeDesignTarget, setRemoveDesignTarget] = useState<{
     proofingOrderDesignId: number;
     designCode?: string;
@@ -646,6 +658,19 @@ export default function ProofingOrderDetailPage() {
   const { mutateAsync: deleteProofingOrder, isPending: isDeleting } =
     useDeleteProofingOrder();
 
+  const { mutate: completeProofingOrder, loading: isCompletingEmpty } =
+    useCompleteProofingOrder();
+
+  const handleConfirmCompleteEmptyOrder = async () => {
+    if (!order?.id) return;
+    try {
+      await completeProofingOrder(order.id, { forceEmpty: true });
+      setIsConfirmCompleteEmptyDialogOpen(false);
+    } catch {
+      // Error toast handled in hook
+    }
+  };
+
   const updateVisibilityMutation = useUpdateProofingDeliveryVisibility();
 
   const handleToggleDeliveryVisibility = () => {
@@ -681,6 +706,16 @@ export default function ProofingOrderDetailPage() {
 
   // Check if order is empty (no designs)
   const isEmptyOrder = orderDesigns.length === 0;
+
+  const canCompleteEmptyOrder =
+    isEmptyOrder &&
+    Boolean(order) &&
+    order?.status !== "completed" &&
+    order?.status !== "cancelled" &&
+    (user?.role === ROLE.ADMIN ||
+      user?.role === ROLE.MANAGER ||
+      user?.role === ROLE.PROOFER ||
+      user?.role === ROLE.DESIGN_LEAD);
 
   // Server-provided design type counts for available order details (used in empty-order filter UI)
   const { data: designTypesCount = [] } =
@@ -743,12 +778,65 @@ export default function ProofingOrderDetailPage() {
     order?.materialTypeId ||
     order?.materialType?.id ||
     (isEmptyOrder ? (currentMaterialTypeId ?? null) : null);
+  // Fetch design types
+  const { data: designTypesData } = useDesignTypeList({
+    status: "active",
+  });
+
   // Get available designs for adding: prioritize order's designType and materialType
   const selectedDesignTypeId =
     order?.proofingOrderDesigns?.[0]?.design?.designTypeId ||
     order?.designTypeId ||
     order?.designType?.id ||
     (isEmptyOrder && selectedDesignTypes.length > 0 ? selectedDesignTypes[0] : null);
+
+  // For empty orders using the 8 category tabs, resolve real designTypeId + isMetaline
+  const { designTypeIdForApi, isMetalineForApi } = useMemo(() => {
+    if (!isEmptyOrder || selectedDesignTypeId == null) {
+      return {
+        designTypeIdForApi: selectedDesignTypeId,
+        isMetalineForApi: undefined as boolean | undefined,
+      };
+    }
+
+    const items = Array.isArray(designTypesData)
+      ? designTypesData
+      : (designTypesData?.items ?? []);
+    const isNotRoll = (name: string) => {
+      const lower = name.toLowerCase();
+      return !lower.includes("cuộn") && !lower.includes("cuon");
+    };
+    const nhanGiayId = items.find(
+      (dt: any) =>
+        isNotRoll(dt.name || "") &&
+        ((dt.name || "").toLowerCase().includes("nhãn") ||
+          (dt.name || "").toLowerCase().includes("nhan")),
+    )?.id;
+    const tuiId = items.find(
+      (dt: any) =>
+        isNotRoll(dt.name || "") &&
+        ((dt.name || "").toLowerCase().includes("túi") ||
+          (dt.name || "").toLowerCase().includes("tui")),
+    )?.id;
+
+    if (selectedDesignTypeId === 999001) {
+      return { designTypeIdForApi: nhanGiayId ?? 999001, isMetalineForApi: true };
+    }
+    if (selectedDesignTypeId === 999002) {
+      return { designTypeIdForApi: tuiId ?? 999002, isMetalineForApi: true };
+    }
+    if (nhanGiayId && selectedDesignTypeId === nhanGiayId) {
+      return { designTypeIdForApi: nhanGiayId, isMetalineForApi: false };
+    }
+    if (tuiId && selectedDesignTypeId === tuiId) {
+      return { designTypeIdForApi: tuiId, isMetalineForApi: false };
+    }
+    return {
+      designTypeIdForApi: selectedDesignTypeId,
+      isMetalineForApi: undefined as boolean | undefined,
+    };
+  }, [isEmptyOrder, selectedDesignTypeId, designTypesData]);
+
   // Pass designCode (search term) to API filter when searching
   const designCodeForApi =
     isEmptyOrder && debouncedSearch.trim().length > 0
@@ -757,10 +845,11 @@ export default function ProofingOrderDetailPage() {
   const { data: availableDesignsData, isLoading: isLoadingDesigns } =
     useAvailableOrderDetailsForProofing({
       materialTypeId,
-      designTypeId: selectedDesignTypeId,
+      designTypeId: designTypeIdForApi,
+      isMetaline: isMetalineForApi,
       designCode: designCodeForApi,
       pageNumber: 1,
-      pageSize: 1000,
+      pageSize: 50,
     });
 
   // Get available designs for adding (same material type, exclude already added designs) - for non-empty orders
@@ -837,11 +926,6 @@ export default function ProofingOrderDetailPage() {
     }
     return null;
   }, [order]);
-
-  // Fetch design types
-  const { data: designTypesData } = useDesignTypeList({
-    status: "active",
-  });
 
   // Handler to open die-list dialog prefilled with design code and size
   const handleFindDie = (_design: DesignItem, dimensions: string) => {
@@ -2360,6 +2444,9 @@ export default function ProofingOrderDetailPage() {
         handleSaveField={handleSaveField}
         onDeleteClick={() => setIsConfirmDeleteDialogOpen(true)}
         isDeleting={isDeleting}
+        canCompleteEmptyOrder={canCompleteEmptyOrder}
+        onCompleteEmptyClick={() => setIsConfirmCompleteEmptyDialogOpen(true)}
+        isCompletingEmpty={isCompletingEmpty}
         onUpdateCompletedAt={handleUpdateCompletedAt}
         isAuthorizedForVisibility={isAuthorizedForVisibility}
         isTogglingVisibility={updateVisibilityMutation.isPending}
@@ -2579,6 +2666,38 @@ export default function ProofingOrderDetailPage() {
         }}
         isRejecting={isRejecting || isRemovingDesign}
       />
+
+      {/* Confirm Complete Empty Proofing Order Dialog */}
+      <AlertDialog
+        open={isConfirmCompleteEmptyDialogOpen}
+        onOpenChange={setIsConfirmCompleteEmptyDialogOpen}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Hoàn thành bài rỗng</AlertDialogTitle>
+            <AlertDialogDescription>
+              Xác nhận đóng bình bài rỗng sang Hoàn thành — hệ thống sẽ không tạo
+              Lệnh Sản Xuất.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={isCompletingEmpty}>Hủy</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(e) => {
+                e.preventDefault();
+                handleConfirmCompleteEmptyOrder();
+              }}
+              disabled={isCompletingEmpty}
+              className="bg-emerald-600 hover:bg-emerald-700 text-white"
+            >
+              {isCompletingEmpty && (
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              )}
+              Xác nhận hoàn thành
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Proofing Order History Dialog */}
       <Dialog open={isHistoryDialogOpen} onOpenChange={setIsHistoryDialogOpen}>

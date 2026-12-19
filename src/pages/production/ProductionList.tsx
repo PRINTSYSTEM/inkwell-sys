@@ -65,6 +65,7 @@ export default function ProductionListPage() {
   // Design Type Filter State & Data Fetching
   const [selectedDesignTypeId, setSelectedDesignTypeId] = useState<number | null>(null);
   const [deliverySlaFilter, setDeliverySlaFilter] = useState<string>("ALL");
+  const [reprintOnly, setReprintOnly] = useState(false);
   const { data: designTypesData } = useDesignTypeList({ status: "active" });
   const designTypes = useMemo(() => {
     return Array.isArray(designTypesData)
@@ -75,7 +76,7 @@ export default function ProductionListPage() {
   // Reset selectedDesignTypeId when date filter, view tab, or status changes
   useEffect(() => {
     setSelectedDesignTypeId(null);
-  }, [dateFilterType, viewTab, selectedStatus, deliverySlaFilter]);
+  }, [dateFilterType, viewTab, selectedStatus, deliverySlaFilter, reprintOnly]);
 
   // Stats queries (All-time & Today)
   const todayStart = useMemo(() => {
@@ -261,8 +262,11 @@ export default function ProductionListPage() {
     if (dateParams.toDate) {
       params.toDate = dateParams.toDate;
     }
+    if (reprintOnly) {
+      (params as Record<string, unknown>).isReprint = true;
+    }
     return params;
-  }, [currentPage, itemsPerPage, selectedStatus, deliverySlaFilter, selectedDesignTypeId, sortColumn, sortOrder, viewTab, debouncedSearch, dateParams]);
+  }, [currentPage, itemsPerPage, selectedStatus, deliverySlaFilter, selectedDesignTypeId, sortColumn, sortOrder, viewTab, debouncedSearch, dateParams, reprintOnly]);
 
   const { data: designTypeSummaryData } = useProductionDesignTypeSummary({
     search: debouncedSearch.trim() || undefined,
@@ -271,6 +275,7 @@ export default function ProductionListPage() {
     tab: viewTab !== "all" ? viewTab : undefined,
     status: selectedStatus !== "all" ? selectedStatus : undefined,
     deliverySlaStatus: deliverySlaFilter !== "ALL" ? deliverySlaFilter : undefined,
+    ...(reprintOnly ? { isReprint: true } : {}),
   });
 
   const {
@@ -282,7 +287,7 @@ export default function ProductionListPage() {
   // Reset page when filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [selectedStatus, debouncedSearch, dateFilterType, customFromDate, customToDate]);
+  }, [selectedStatus, debouncedSearch, dateFilterType, customFromDate, customToDate, reprintOnly]);
 
   // Try to parse with schema, but fallback to raw data if validation fails
   const parseProdResp = safeParseSchema(
@@ -539,6 +544,8 @@ export default function ProductionListPage() {
                 onStatusChange={setSelectedStatus}
                 deliverySlaFilter={deliverySlaFilter}
                 onDeliverySlaFilterChange={setDeliverySlaFilter}
+                reprintOnly={reprintOnly}
+                onReprintOnlyChange={setReprintOnly}
                 dateFilterType={dateFilterType}
                 onDateFilterTypeChange={setDateFilterType}
                 customFromDate={customFromDate}
@@ -568,6 +575,7 @@ export default function ProductionListPage() {
                   setSearchTerm("");
                   setSelectedStatus("all");
                   setDeliverySlaFilter("ALL");
+                  setReprintOnly(false);
                   setDateFilterType("all");
                   setSelectedDesignTypeId(null);
                   setCustomFromDate("");

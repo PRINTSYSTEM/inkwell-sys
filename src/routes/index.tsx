@@ -197,6 +197,9 @@ const APByPurchaseInvoice = lazy(
   () => import("@/pages/accounting/ap/APByPurchaseInvoicePage")
 );
 const APOverdue = lazy(() => import("@/pages/accounting/ap/APOverduePage"));
+const VendorPaymentListPage = lazy(
+  () => import("@/pages/accounting/vendor-payments/VendorPaymentListPage")
+);
 const CollectionSchedule = lazy(
   () => import("@/pages/accounting/CollectionSchedulePage")
 );
@@ -1252,6 +1255,14 @@ export const router = createBrowserRouter([
             element: (
               <Suspense fallback={<PageLoadingFallback />}>
                 <APOverdue />
+              </Suspense>
+            ),
+          },
+          {
+            path: "vendor-payments",
+            element: (
+              <Suspense fallback={<PageLoadingFallback />}>
+                <VendorPaymentListPage />
               </Suspense>
             ),
           },

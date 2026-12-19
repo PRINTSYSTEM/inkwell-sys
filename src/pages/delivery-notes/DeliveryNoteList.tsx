@@ -13,6 +13,7 @@ import {
   Check,
   RefreshCw,
   AlertCircle,
+  AlertTriangle,
   Package,
   Users,
   Calendar,
@@ -35,6 +36,8 @@ import {
   CheckSquare,
   Eye,
   Boxes,
+  RotateCcw,
+  Crown,
 } from "lucide-react";
 
 import {
@@ -176,6 +179,56 @@ const getDisplayStatus = (note: { lines?: Array<{ status?: string | null }>; sta
 
 const getRemainingQty = (detail: any) => {
   return Math.max(0, detail.remainingToDeliver ?? 0);
+};
+
+interface PendingProofingAllocation {
+  proofingOrderId: number;
+  proofingOrderCode: string;
+  quantityTaken: number;
+  proofingOrderStatus: string;
+  productionStatus?: string | null;
+  side?: "both" | "front" | "back";
+}
+
+const formatAllocationSide = (side?: string, isDecalSet?: boolean) => {
+  if (side === "front") return "Mặt trước";
+  if (side === "back") return "Mặt sau";
+  if (isDecalSet) return "Cả 2 mặt";
+  return "";
+};
+
+const formatPendingAllocationStatus = (
+  proofingStatus?: string | null,
+  productionStatus?: string | null
+) => {
+  if (productionStatus) {
+    switch (productionStatus) {
+      case "waiting_for_production":
+      case "pending":
+        return "Chờ SX";
+      case "in_production":
+      case "in_progress":
+        return "Đang SX";
+      case "production_returned":
+        return "SX trả về";
+      case "paused":
+        return "Tạm dừng SX";
+      default:
+        return productionStatus;
+    }
+  }
+  switch (proofingStatus) {
+    case "not_completed":
+      return "Chưa hoàn thành bình bài";
+    case "paused":
+      return "Bình bài tạm dừng";
+    case "production_returned":
+      return "SX trả về bình bài";
+    case "completed":
+      return "Chờ SX / chưa báo số";
+    default:
+      return proofingStatus || "Đang xử lý";
+  }
 };
 
 function HighlightText({ text, query }: { text: string | null | undefined; query: string }) {
@@ -2116,6 +2169,8 @@ function OrdersView({
                           if (detail.orderDetailId == null) return null;
                           const isDetailDifferentCustomer = selectedCustomerId !== null && detail.customerId !== selectedCustomerId;
                           const isChecked = selectedOrderDetailIds.has(detail.orderDetailId);
+                          const isDetailReprint = Boolean(detail.isReprint);
+                          const isDetailVip = Boolean(detail.customerIsVip);
                           return (
                             <TableRow
                               key={detail.orderDetailId}
@@ -2131,7 +2186,11 @@ function OrdersView({
                               } ${
                                 isChecked
                                   ? "bg-primary/[0.03] dark:bg-primary/[0.02] hover:bg-primary/[0.05] dark:hover:bg-primary/[0.03]"
-                                  : "hover:bg-stone-50/50 dark:hover:bg-stone-950/30"
+                                  : isDetailReprint
+                                    ? "bg-fuchsia-50/70 hover:bg-fuchsia-100/60 dark:bg-fuchsia-950/30 border-l-4 border-l-fuchsia-600"
+                                    : isDetailVip
+                                      ? "bg-red-50/70 hover:bg-red-100/60 dark:bg-red-950/30 border-l-4 border-l-red-600"
+                                      : "hover:bg-stone-50/50 dark:hover:bg-stone-950/30"
                               }`}
                             >
                               <TableCell className="pl-4 w-12" onClick={(e) => e.stopPropagation()}>
@@ -2161,15 +2220,31 @@ function OrdersView({
                                 </div>
                               </TableCell>
                               <TableCell className="w-[120px] font-mono font-extrabold text-[11px] uppercase text-black dark:text-white">
-                                <HighlightText text={detail.designCode} query={searchQuery} />
+                                <div className="flex flex-col gap-1">
+                                  <span className={isDetailVip ? "text-red-700 dark:text-red-400" : ""}>
+                                    <HighlightText text={detail.designCode} query={searchQuery} />
+                                  </span>
+                                  {isDetailReprint && (
+                                    <Badge className="w-fit h-4 px-1.5 text-[9px] font-bold bg-fuchsia-600 text-white border-none inline-flex items-center gap-0.5">
+                                      <RotateCcw className="h-2.5 w-2.5" /> IN LẠI
+                                    </Badge>
+                                  )}
+                                </div>
                               </TableCell>
                               <TableCell className="text-xs font-bold text-black dark:text-white text-left">
                                 <div className="whitespace-normal break-words">
                                   <HighlightText text={detail.designName} query={searchQuery} />
                                 </div>
                               </TableCell>
-                              <TableCell className="text-xs text-black dark:text-white font-bold text-left whitespace-normal break-words min-w-[140px] max-w-[220px]">
-                                <HighlightText text={detail.customerName} query={searchQuery} />
+                              <TableCell className={`text-xs font-bold text-left whitespace-normal break-words min-w-[140px] max-w-[220px] ${isDetailVip ? "text-red-700 dark:text-red-400" : "text-black dark:text-white"}`}>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <HighlightText text={detail.customerName} query={searchQuery} />
+                                  {isDetailVip && (
+                                    <Badge className="h-4 px-1.5 text-[9px] font-black bg-red-600 text-white border-none inline-flex items-center gap-0.5 shrink-0">
+                                      <Crown className="h-2.5 w-2.5 text-amber-300 fill-amber-300" /> VIP
+                                    </Badge>
+                                  )}
+                                </div>
                               </TableCell>
                               <TableCell className="text-xs text-black dark:text-white font-medium whitespace-normal break-words min-w-[180px] max-w-[280px]">
                                 <HighlightText text={detail.deliveryAddress} query={searchQuery} />
@@ -2179,8 +2254,134 @@ function OrdersView({
                                   <HighlightText text={detail.orderCode} query={searchQuery} />
                                 </span>
                               </TableCell>
-                              <TableCell className="text-right text-xs font-black text-red-600 dark:text-red-400 tabular-nums w-24">
-                                {new Intl.NumberFormat('vi-VN').format(getRemainingQty(detail) ?? 0)}
+                              <TableCell className="text-right text-xs tabular-nums min-w-[140px]">
+                                {(() => {
+                                  const remaining = getRemainingQty(detail) ?? 0;
+                                  const isDecalSet = Boolean(detail.isDecalSet);
+                                  const unitLabel = isDecalSet ? "bộ" : "con";
+                                  const orderedQty: number | null =
+                                    typeof detail.orderedQty === "number" ? detail.orderedQty : null;
+                                  const proofedQtyTotal: number | null =
+                                    typeof detail.proofedQtyTotal === "number" ? detail.proofedQtyTotal : null;
+                                  const unproofedQty: number =
+                                    typeof detail.unproofedQty === "number" ? Math.max(0, detail.unproofedQty) : 0;
+                                  const inProductionQty: number =
+                                    typeof detail.inProductionQty === "number" ? Math.max(0, detail.inProductionQty) : 0;
+                                  const pendingAllocs: PendingProofingAllocation[] = Array.isArray(
+                                    detail.pendingProofingAllocations
+                                  )
+                                    ? detail.pendingProofingAllocations
+                                    : [];
+                                  const hasShortageWarning = unproofedQty > 0 || inProductionQty > 0;
+
+                                  const qtyContent = (
+                                    <div className="flex flex-col items-end gap-0.5">
+                                      <span className="font-black text-red-600 dark:text-red-400">
+                                        {new Intl.NumberFormat("vi-VN").format(remaining)}
+                                      </span>
+                                      {hasShortageWarning && orderedQty != null && (
+                                        <span className="text-[10px] font-medium text-stone-500 dark:text-stone-400 whitespace-nowrap">
+                                          Đặt: {new Intl.NumberFormat("vi-VN").format(orderedQty)}
+                                        </span>
+                                      )}
+                                      {unproofedQty > 0 && (
+                                        <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-700 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300 whitespace-nowrap">
+                                          <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
+                                          Chưa bình: {new Intl.NumberFormat("vi-VN").format(unproofedQty)}
+                                        </span>
+                                      )}
+                                      {inProductionQty > 0 && (
+                                        <span className="inline-flex items-center gap-0.5 rounded bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-800 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300 whitespace-nowrap">
+                                          Đang SX: {new Intl.NumberFormat("vi-VN").format(inProductionQty)}
+                                        </span>
+                                      )}
+                                    </div>
+                                  );
+
+                                  if (!hasShortageWarning) return qtyContent;
+
+                                  return (
+                                    <HoverCard openDelay={200}>
+                                      <HoverCardTrigger asChild>
+                                        <div
+                                          className="inline-block cursor-help"
+                                          onClick={(e) => e.stopPropagation()}
+                                        >
+                                          {qtyContent}
+                                        </div>
+                                      </HoverCardTrigger>
+                                      <HoverCardContent
+                                        className="w-80 p-3 text-xs text-left"
+                                        onClick={(e) => e.stopPropagation()}
+                                      >
+                                        <div className="space-y-2">
+                                          <div className="font-bold text-amber-700 dark:text-amber-400 flex items-center gap-1.5">
+                                            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                                            <span>
+                                              Tiến độ SX chưa đủ đơn{isDecalSet ? " (Decal bộ 2 mặt)" : ""}
+                                            </span>
+                                          </div>
+                                          <div className="grid grid-cols-2 gap-y-1 text-[11px] text-stone-600 dark:text-stone-400">
+                                            <div>Tổng đặt hàng:</div>
+                                            <div className="text-right font-semibold text-stone-900 dark:text-stone-100 tabular-nums">
+                                              {orderedQty != null
+                                                ? `${new Intl.NumberFormat("vi-VN").format(orderedQty)} ${unitLabel}`
+                                                : "—"}
+                                            </div>
+                                            <div>Đã tạo bài bình:</div>
+                                            <div className="text-right font-semibold text-stone-900 dark:text-stone-100 tabular-nums">
+                                              {proofedQtyTotal != null
+                                                ? `${new Intl.NumberFormat("vi-VN").format(proofedQtyTotal)} ${unitLabel}`
+                                                : "—"}
+                                            </div>
+                                            <div>Đã SX xong (KCS):</div>
+                                            <div className="text-right font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                                              {new Intl.NumberFormat("vi-VN").format(detail.netQtyTotal ?? 0)} {unitLabel}
+                                            </div>
+                                            <div>Chưa tạo bài bình:</div>
+                                            <div className="text-right font-bold text-amber-700 dark:text-amber-400 tabular-nums">
+                                              {new Intl.NumberFormat("vi-VN").format(unproofedQty)} {unitLabel}
+                                            </div>
+                                            <div>Đang bình / Đang SX:</div>
+                                            <div className="text-right font-bold text-sky-700 dark:text-sky-400 tabular-nums">
+                                              {new Intl.NumberFormat("vi-VN").format(inProductionQty)} {unitLabel}
+                                            </div>
+                                          </div>
+                                          {pendingAllocs.length > 0 && (
+                                            <div className="border-t border-stone-200 dark:border-stone-800 pt-2 space-y-1">
+                                              <div className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
+                                                Các bài chưa SX xong:
+                                              </div>
+                                              {pendingAllocs.map((alloc, i) => {
+                                                const sideLabel = formatAllocationSide(alloc.side, isDecalSet);
+                                                const statusLabel = formatPendingAllocationStatus(
+                                                  alloc.proofingOrderStatus,
+                                                  alloc.productionStatus
+                                                );
+                                                return (
+                                                  <div
+                                                    key={`${alloc.proofingOrderId}-${i}`}
+                                                    className="flex items-center justify-between gap-2 text-[11px]"
+                                                  >
+                                                    <span className="font-mono font-bold text-blue-600 dark:text-blue-400">
+                                                      Bài {alloc.proofingOrderCode || `#${alloc.proofingOrderId}`}
+                                                    </span>
+                                                    <span className="text-stone-600 dark:text-stone-300">
+                                                      <strong className="tabular-nums">
+                                                        {new Intl.NumberFormat("vi-VN").format(alloc.quantityTaken ?? 0)}
+                                                      </strong>
+                                                      {sideLabel ? ` · ${sideLabel}` : ""} · {statusLabel}
+                                                    </span>
+                                                  </div>
+                                                );
+                                              })}
+                                            </div>
+                                          )}
+                                        </div>
+                                      </HoverCardContent>
+                                    </HoverCard>
+                                  );
+                                })()}
                               </TableCell>
                               <TableCell className="text-xs text-left min-w-[140px] max-w-[240px]">
                                 {detail.deliveryHistory && detail.deliveryHistory.length > 0 ? (
@@ -3808,9 +4009,21 @@ export function SelectedOrderCard({
               )}
             </div>
             <div className="flex-1 min-w-0">
-              <div className="font-semibold font-mono text-sm text-slate-900 dark:text-slate-50">
-                {od.designCode}{" "}
+              <div className="font-semibold font-mono text-sm text-slate-900 dark:text-slate-50 flex items-center gap-1.5 flex-wrap">
+                <span className={(od as any).customerIsVip ? "text-red-700 dark:text-red-400" : ""}>
+                  {od.designCode}
+                </span>{" "}
                 <span className="text-slate-400 font-sans text-xs">({od.orderCode})</span>
+                {Boolean((od as any).isReprint) && (
+                  <Badge className="h-4 px-1.5 text-[9px] font-bold bg-fuchsia-600 text-white border-none inline-flex items-center gap-0.5">
+                    <RotateCcw className="h-2.5 w-2.5" /> IN LẠI
+                  </Badge>
+                )}
+                {Boolean((od as any).customerIsVip) && (
+                  <Badge className="h-4 px-1.5 text-[9px] font-black bg-red-600 text-white border-none inline-flex items-center gap-0.5">
+                    <Crown className="h-2.5 w-2.5 text-amber-300 fill-amber-300" /> VIP
+                  </Badge>
+                )}
               </div>
               <div className="text-sm text-slate-700 dark:text-slate-300 mt-0.5 line-clamp-1">
                 {od.designName}
@@ -3855,6 +4068,85 @@ export function SelectedOrderCard({
                   </span>
                 )}
               </div>
+              {(() => {
+                const odAny = od as any;
+                const isDecalSet = Boolean(odAny.isDecalSet);
+                const unitLabel = isDecalSet ? "bộ" : "con";
+                const unproofedQty =
+                  typeof odAny.unproofedQty === "number" ? Math.max(0, odAny.unproofedQty) : 0;
+                const inProductionQty =
+                  typeof odAny.inProductionQty === "number" ? Math.max(0, odAny.inProductionQty) : 0;
+                const pendingAllocs: PendingProofingAllocation[] = Array.isArray(
+                  odAny.pendingProofingAllocations
+                )
+                  ? odAny.pendingProofingAllocations
+                  : [];
+
+                if (unproofedQty <= 0 && inProductionQty <= 0) return null;
+
+                return (
+                  <div className="mt-1.5 rounded-md border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-2.5 py-1.5 text-[11px] text-amber-900 dark:text-amber-200 space-y-1">
+                    <div className="flex items-start gap-1.5 font-semibold">
+                      <AlertTriangle className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                      <span>
+                        Chú ý tránh giao sót: Mới SX{" "}
+                        <strong className="tabular-nums">
+                          {new Intl.NumberFormat("vi-VN").format(od.netQtyTotal ?? 0)}
+                        </strong>
+                        {od.orderedQty != null && (
+                          <>
+                            {" / "}
+                            <strong className="tabular-nums">
+                              {new Intl.NumberFormat("vi-VN").format(od.orderedQty)}
+                            </strong>
+                          </>
+                        )}{" "}
+                        {unitLabel}
+                        {unproofedQty > 0 && (
+                          <>
+                            {" — còn "}
+                            <strong className="text-red-700 dark:text-red-400 tabular-nums">
+                              {new Intl.NumberFormat("vi-VN").format(unproofedQty)} {unitLabel} chưa tạo bài
+                            </strong>
+                          </>
+                        )}
+                        {inProductionQty > 0 && (
+                          <>
+                            {unproofedQty > 0 ? ", " : " — còn "}
+                            <strong className="text-sky-700 dark:text-sky-400 tabular-nums">
+                              {new Intl.NumberFormat("vi-VN").format(inProductionQty)} {unitLabel} đang SX
+                            </strong>
+                          </>
+                        )}
+                        {isDecalSet ? " (Decal bộ 2 mặt)" : ""}.
+                      </span>
+                    </div>
+                    {pendingAllocs.length > 0 && (
+                      <div className="flex flex-wrap gap-1 pl-5">
+                        {pendingAllocs.map((alloc, i) => {
+                          const sideLabel = formatAllocationSide(alloc.side, isDecalSet);
+                          const statusLabel = formatPendingAllocationStatus(
+                            alloc.proofingOrderStatus,
+                            alloc.productionStatus
+                          );
+                          return (
+                            <span
+                              key={`${alloc.proofingOrderId}-${i}`}
+                              className="inline-flex items-center rounded bg-white/80 dark:bg-stone-900/70 border border-amber-200 dark:border-amber-800 px-1.5 py-0.5 text-[10px] font-medium text-amber-900 dark:text-amber-200"
+                            >
+                              <span className="font-mono font-bold mr-1">
+                                Bài {alloc.proofingOrderCode || `#${alloc.proofingOrderId}`}
+                              </span>
+                              ({new Intl.NumberFormat("vi-VN").format(alloc.quantityTaken ?? 0)}
+                              {sideLabel ? ` · ${sideLabel}` : ""} · {statusLabel})
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
               {((od as any).designNotes || design?.notes) && (
                 <div className="mt-1.5 rounded bg-amber-50/80 dark:bg-amber-950/30 p-1.5 border border-amber-200/60 dark:border-amber-900/40 text-[11px] text-amber-900 dark:text-amber-200 whitespace-pre-wrap font-mono">
                   <span className="font-bold font-sans text-amber-800 dark:text-amber-300">Ghi chú thiết kế: </span>
@@ -4143,6 +4435,26 @@ export function CreateDeliveryNoteDialog({
           </div>
         </div>
       </div>
+
+        {(() => {
+          const incompleteCount = selectedOrders.filter((od) => {
+            const odAny = od as any;
+            return (
+              (typeof odAny.unproofedQty === "number" && odAny.unproofedQty > 0) ||
+              (typeof odAny.inProductionQty === "number" && odAny.inProductionQty > 0)
+            );
+          }).length;
+          if (incompleteCount === 0) return null;
+          return (
+            <div className="flex items-center gap-2 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-xs text-amber-900 dark:text-amber-200 flex-shrink-0">
+              <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
+              <span>
+                Có <strong>{incompleteCount}</strong> sản phẩm trong phiếu vẫn còn số lượng{" "}
+                <strong>chưa tạo bài bình</strong> hoặc <strong>đang sản xuất chưa xong</strong>. Vui lòng kiểm tra kỹ trước khi xác nhận giao hàng.
+              </span>
+            </div>
+          );
+        })()}
 
         <DialogFooter className="gap-2 flex-shrink-0 pt-2 border-t border-slate-200 dark:border-slate-800">
           <Button

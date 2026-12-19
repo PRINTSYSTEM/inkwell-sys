@@ -15,6 +15,7 @@ import {
   Loader2,
   Image as ImageIcon,
   FileText,
+  Crown,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -420,6 +421,7 @@ export default function OrderList() {
                     const customerName = orderResponse.customerName || null;
                     const customerCompanyName = orderResponse.customerCompanyName || null;
                     const isCompany = !!customerCompanyName;
+                    const isCustomerVip = Boolean(orderResponse.customerIsVip || orderResponse.customer?.isVip);
                     const totalAmount = orderResponse.totalAmount ?? 0;
                     const depositAmount = orderResponse.depositAmount ?? 0;
                     const remaining = orderResponse.remainingAmount ?? (totalAmount - depositAmount);
@@ -429,7 +431,11 @@ export default function OrderList() {
                       <>
                         <TableRow
                           key={order.id}
-                          className="h-11 cursor-pointer border-x-2 border-t-2 border-border border-l-4 shadow-sm bg-card hover:bg-muted/40 border-l-primary"
+                          className={`h-11 cursor-pointer border-x-2 border-t-2 border-border border-l-4 shadow-sm ${
+                            isCustomerVip
+                              ? "bg-red-50/50 hover:bg-red-100/50 dark:bg-red-950/20 border-l-red-600"
+                              : "bg-card hover:bg-muted/40 border-l-primary"
+                          }`}
                           onClick={() => handleOrderClick(order.id ?? 0)}
                         >
                           <TableCell className="py-1.5 align-middle">
@@ -459,11 +465,16 @@ export default function OrderList() {
                                 )}
                               </div>
                               <div className="min-w-0">
-                                <div className="flex items-center gap-2">
+                                <div className="flex items-center gap-1.5">
                                   <TruncatedText
                                     text={customerName || "-"}
-                                    className="font-semibold text-sm"
+                                    className={`font-semibold text-sm ${isCustomerVip ? "text-red-700 dark:text-red-400 font-bold" : ""}`}
                                   />
+                                  {isCustomerVip && (
+                                    <Badge className="h-4 px-1.5 text-[9px] font-black bg-red-600 text-white border-none inline-flex items-center gap-0.5 shrink-0">
+                                      <Crown className="h-2.5 w-2.5 text-amber-300 fill-amber-300" /> VIP
+                                    </Badge>
+                                  )}
                                 </div>
                                 {customerCompanyName && (
                                   <TruncatedText

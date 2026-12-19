@@ -7,6 +7,16 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -52,6 +62,7 @@ export default function UpdateStockInPricesDialog({
   const { mutate: updatePrices, isPending: isUpdating } = useUpdateStockInPrices();
   const [items, setItems] = useState<EditItem[]>([]);
   const [stockInDate, setStockInDate] = useState<string>("");
+  const [showConfirmDateChange, setShowConfirmDateChange] = useState(false);
   const todayStr = new Date().toISOString().split("T")[0];
 
   useEffect(() => {
@@ -105,6 +116,18 @@ export default function UpdateStockInPricesDialog({
       return;
     }
 
+    // Kiểm tra xem ngày có bị đổi so với gốc không
+    const originalDateStr = stockIn?.stockInDate ? stockIn.stockInDate.split("T")[0] : "";
+    if (stockInDate !== originalDateStr && !showConfirmDateChange) {
+      setShowConfirmDateChange(true);
+      return;
+    }
+
+    executeSave();
+  };
+
+  const executeSave = () => {
+    if (!stockInId) return;
     updatePrices(
       {
         id: stockInId,
@@ -120,6 +143,7 @@ export default function UpdateStockInPricesDialog({
       },
       {
         onSuccess: () => {
+          setShowConfirmDateChange(false);
           onOpenChange(false);
         },
       }
@@ -129,7 +153,8 @@ export default function UpdateStockInPricesDialog({
   const totalAmount = items.reduce((sum, item) => sum + (item.lineAmount || 0), 0);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <>
+      <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-3xl border-slate-200 shadow-xl rounded-2xl p-6 bg-background">
         <DialogHeader className="pb-3 border-b border-border/40">
           <DialogTitle className="text-lg font-bold text-slate-800">
@@ -268,5 +293,31 @@ export default function UpdateStockInPricesDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+
+    <AlertDialog open={showConfirmDateChange} onOpenChange={setShowConfirmDateChange}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle className="flex items-center gap-2 text-amber-600">
+            <AlertCircle className="h-5 w-5 text-amber-500" />
+            Cảnh báo đổi ngày chứng từ nhập kho
+          </AlertDialogTitle>
+          <AlertDialogDescription className="text-slate-600 pt-2">
+            Đổi ngày nhập sẽ làm lịch sử nhập kho và công nợ của phiếu chuyển sang ngày mới. Bạn có chắc chắn muốn tiếp tục?
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={isUpdating}>Hủy bỏ</AlertDialogCancel>
+          <AlertDialogAction
+            onClick={executeSave}
+            disabled={isUpdating}
+            className="bg-amber-600 hover:bg-amber-700 text-white"
+          >
+            {isUpdating && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            Xác nhận đổi ngày
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+    </>
   );
 }

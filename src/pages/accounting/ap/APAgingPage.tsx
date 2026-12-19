@@ -1,14 +1,14 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { format } from "date-fns";
 import {
   Search,
   RefreshCw,
   Download,
   Loader2,
   AlertCircle,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
-import { Helmet } from "react-helmet-async";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -23,9 +23,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
-import { useAPAging, useExportAPAging } from "@/hooks/use-ar-ap";
+import { useExportAPAging } from "@/hooks/use-ar-ap";
+import { useVendorDebtAging } from "@/hooks/use-vendor";
 import { formatCurrency } from "@/lib/status-utils";
-import { toast } from "sonner";
 
 export default function APAgingPage() {
   const navigate = useNavigate();
@@ -34,33 +34,46 @@ export default function APAgingPage() {
     new Date().toISOString().split("T")[0]
   );
   const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 10;
+  const itemsPerPage = 20;
 
   const {
-    data: apData,
+    data: agingItems = [],
     isLoading,
     isError,
     error,
     refetch,
-  } = useAPAging({
-    pageNumber: currentPage,
-    pageSize: itemsPerPage,
-    asOfDate: asOfDate ? format(new Date(asOfDate), "yyyy-MM-dd") : undefined,
-    searchTerm: searchQuery || undefined,
+  } = useVendorDebtAging({
+    asOfDate: asOfDate || undefined,
   });
 
-  const totalCurrent = apData?.items?.reduce((sum, item) => sum + (item.notDue || 0), 0) || 0;
-  const totalDays30 = apData?.items?.reduce((sum, item) => sum + (item.days0_30 || 0), 0) || 0;
-  const totalDays60 = apData?.items?.reduce((sum, item) => sum + (item.days31_60 || 0), 0) || 0;
-  const totalDays90 = apData?.items?.reduce((sum, item) => sum + (item.days61_90 || 0), 0) || 0;
-  const totalOver90 = apData?.items?.reduce((sum, item) => sum + (item.daysOver90 || 0), 0) || 0;
-  const grandTotal = apData?.items?.reduce((sum, item) => sum + (item.total || 0), 0) || 0;
+  const filteredItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return agingItems;
+    return agingItems.filter(
+      (item) =>
+        item.vendorCode?.toLowerCase().includes(q) ||
+        item.vendorName?.toLowerCase().includes(q)
+    );
+  }, [agingItems, searchQuery]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredItems.length / itemsPerPage));
+  const pagedItems = useMemo(() => {
+    const start = (currentPage - 1) * itemsPerPage;
+    return filteredItems.slice(start, start + itemsPerPage);
+  }, [filteredItems, currentPage, itemsPerPage]);
+
+  const totalNotDue = filteredItems.reduce((sum, item) => sum + (item.notDue || 0), 0);
+  const totalDays30 = filteredItems.reduce((sum, item) => sum + (item.days30 || 0), 0);
+  const totalDays60 = filteredItems.reduce((sum, item) => sum + (item.days60 || 0), 0);
+  const totalDays90 = filteredItems.reduce((sum, item) => sum + (item.days90 || 0), 0);
+  const totalOverdue = filteredItems.reduce((sum, item) => sum + (item.totalOverdue || 0), 0);
+  const grandTotal = filteredItems.reduce((sum, item) => sum + (item.currentDebt || 0), 0);
 
   const { mutate: exportAging, loading: isExporting } = useExportAPAging();
 
   const handleExportExcel = async () => {
     await exportAging({
-      asOfDate: asOfDate ? format(new Date(asOfDate), "yyyy-MM-dd") : undefined,
+      asOfDate: asOfDate || undefined,
       searchTerm: searchQuery || undefined,
     });
   };
@@ -115,7 +128,10 @@ export default function APAgingPage() {
             <Input
               placeholder="Tìm kiếm theo mã, tên nhà cung cấp..."
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setCurrentPage(1);
+              }}
               className="pl-9"
             />
           </div>
@@ -127,7 +143,10 @@ export default function APAgingPage() {
               id="asOfDate"
               type="date"
               value={asOfDate}
-              onChange={(e) => setAsOfDate(e.target.value)}
+              onChange={(e) => {
+                setAsOfDate(e.target.value);
+                setCurrentPage(1);
+              }}
               className="w-[180px]"
             />
           </div>
@@ -138,23 +157,23 @@ export default function APAgingPage() {
           <Card>
             <CardHeader className="pb-2">
               <CardTitle className="text-xs font-medium text-muted-foreground">
-                0-30 ngày
+                &lt; 30 ngày
               </CardTitle>
             </CardHeader>
             <CardContent>
               <div className="text-xl font-bold">
-                {formatCurrency(totalCurrent)}
+                {formatCurrency(totalNotDue)}
               </div>
             </CardContent>
           </Card>
           <Card>
             <CardHeader className="pb-2">
               <CardTitle className="text-xs font-medium text-muted-foreground">
-                31-60 ngày
+                30 - 60 ngày
               </CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="text-xl font-bold">
+              <div className="text-xl font-bold text-amber-600">
                 {formatCurrency(totalDays30)}
               </div>
             </CardContent>
@@ -162,7 +181,7 @@ export default function APAgingPage() {
           <Card>
             <CardHeader className="pb-2">
               <CardTitle className="text-xs font-medium text-muted-foreground">
-                61-90 ngày
+                60 - 90 ngày
               </CardTitle>
             </CardHeader>
             <CardContent>
@@ -174,7 +193,7 @@ export default function APAgingPage() {
           <Card>
             <CardHeader className="pb-2">
               <CardTitle className="text-xs font-medium text-muted-foreground">
-                91-120 ngày
+                &gt; 90 ngày
               </CardTitle>
             </CardHeader>
             <CardContent>
@@ -186,19 +205,19 @@ export default function APAgingPage() {
           <Card>
             <CardHeader className="pb-2">
               <CardTitle className="text-xs font-medium text-muted-foreground">
-                Trên 120 ngày
+                Tổng quá hạn
               </CardTitle>
             </CardHeader>
             <CardContent>
               <div className="text-xl font-bold text-destructive">
-                {formatCurrency(totalOver90)}
+                {formatCurrency(totalOverdue)}
               </div>
             </CardContent>
           </Card>
           <Card>
             <CardHeader className="pb-2">
               <CardTitle className="text-xs font-medium text-muted-foreground">
-                Tổng cộng
+                Nợ hiện tại
               </CardTitle>
             </CardHeader>
             <CardContent>
@@ -216,12 +235,12 @@ export default function APAgingPage() {
               <TableRow className="bg-muted/50">
                 <TableHead className="w-[140px]">Mã NCC</TableHead>
                 <TableHead>Tên nhà cung cấp</TableHead>
-                <TableHead className="text-right">0-30 ngày</TableHead>
-                <TableHead className="text-right">31-60 ngày</TableHead>
-                <TableHead className="text-right">61-90 ngày</TableHead>
-                <TableHead className="text-right">91-120 ngày</TableHead>
-                <TableHead className="text-right">Trên 120 ngày</TableHead>
-                <TableHead className="text-right">Tổng cộng</TableHead>
+                <TableHead className="text-right">&lt; 30 ngày</TableHead>
+                <TableHead className="text-right">30 - 60 ngày</TableHead>
+                <TableHead className="text-right">60 - 90 ngày</TableHead>
+                <TableHead className="text-right">&gt; 90 ngày</TableHead>
+                <TableHead className="text-right">Tổng quá hạn</TableHead>
+                <TableHead className="text-right">Nợ hiện tại</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -235,7 +254,7 @@ export default function APAgingPage() {
                     ))}
                   </TableRow>
                 ))
-              ) : !apData?.items || apData.items.length === 0 ? (
+              ) : pagedItems.length === 0 ? (
                 <TableRow>
                   <TableCell
                     colSpan={8}
@@ -245,7 +264,7 @@ export default function APAgingPage() {
                   </TableCell>
                 </TableRow>
               ) : (
-                apData.items.map((item) => (
+                pagedItems.map((item) => (
                   <TableRow
                     key={item.vendorId}
                     className="cursor-pointer hover:bg-muted/50"
@@ -258,34 +277,22 @@ export default function APAgingPage() {
                       {item.vendorName || "—"}
                     </TableCell>
                     <TableCell className="text-right font-medium tabular-nums">
-                      {item.notDue !== undefined && item.notDue > 0
-                        ? formatCurrency(item.notDue)
-                        : "—"}
+                      {item.notDue > 0 ? formatCurrency(item.notDue) : "—"}
                     </TableCell>
-                    <TableCell className="text-right font-medium tabular-nums">
-                      {item.days0_30 !== undefined && item.days0_30 > 0
-                        ? formatCurrency(item.days0_30)
-                        : "—"}
+                    <TableCell className="text-right font-medium tabular-nums text-amber-600">
+                      {item.days30 > 0 ? formatCurrency(item.days30) : "—"}
                     </TableCell>
                     <TableCell className="text-right font-medium tabular-nums text-orange-600">
-                      {item.days31_60 !== undefined && item.days31_60 > 0
-                        ? formatCurrency(item.days31_60)
-                        : "—"}
+                      {item.days60 > 0 ? formatCurrency(item.days60) : "—"}
                     </TableCell>
                     <TableCell className="text-right font-medium tabular-nums text-red-600">
-                      {item.days61_90 !== undefined && item.days61_90 > 0
-                        ? formatCurrency(item.days61_90)
-                        : "—"}
+                      {item.days90 > 0 ? formatCurrency(item.days90) : "—"}
                     </TableCell>
                     <TableCell className="text-right font-medium tabular-nums text-destructive">
-                      {item.daysOver90 !== undefined && item.daysOver90 > 0
-                        ? formatCurrency(item.daysOver90)
-                        : "—"}
+                      {item.totalOverdue > 0 ? formatCurrency(item.totalOverdue) : "—"}
                     </TableCell>
                     <TableCell className="text-right font-bold tabular-nums">
-                      {item.total !== undefined
-                        ? formatCurrency(item.total)
-                        : "—"}
+                      {formatCurrency(item.currentDebt)}
                     </TableCell>
                   </TableRow>
                 ))
@@ -295,11 +302,10 @@ export default function APAgingPage() {
         </div>
 
         {/* Pagination */}
-        {apData && apData.totalPages > 1 && (
+        {totalPages > 1 && (
           <div className="flex items-center justify-between">
             <p className="text-sm text-muted-foreground">
-              Trang {currentPage} / {apData.totalPages} (
-              {apData.total} nhà cung cấp)
+              Trang {currentPage} / {totalPages} ({filteredItems.length} nhà cung cấp)
             </p>
             <div className="flex items-center gap-2">
               <Button
@@ -308,20 +314,18 @@ export default function APAgingPage() {
                 onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
                 disabled={currentPage === 1 || isLoading}
               >
-                <RefreshCw className="h-4 w-4 rotate-180" />
+                <ChevronLeft className="h-4 w-4" />
               </Button>
               <span className="text-sm font-medium px-2">
-                {currentPage} / {apData.totalPages}
+                {currentPage} / {totalPages}
               </span>
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() =>
-                  setCurrentPage((p) => Math.min(apData.totalPages, p + 1))
-                }
-                disabled={currentPage === apData.totalPages || isLoading}
+                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                disabled={currentPage === totalPages || isLoading}
               >
-                <RefreshCw className="h-4 w-4" />
+                <ChevronRight className="h-4 w-4" />
               </Button>
             </div>
           </div>

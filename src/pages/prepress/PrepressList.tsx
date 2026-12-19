@@ -512,6 +512,49 @@ export default function PrepressList() {
       ? selectedMaterialTypes[0]
       : null;
 
+  const { data: designTypesData } = useDesignTypeList({ status: "active" });
+
+  // Resolve real designTypeId + isMetaline for the 4 Nhãn/Túi tabs (BE supports isMetaline query param)
+  const { designTypeIdForApi, isMetalineForApi } = useMemo(() => {
+    if (selectedDesignTypeId == null) {
+      return { designTypeIdForApi: null, isMetalineForApi: undefined as boolean | undefined };
+    }
+
+    const items = Array.isArray(designTypesData)
+      ? designTypesData
+      : (designTypesData?.items ?? []);
+    const isNotRoll = (name: string) => {
+      const lower = name.toLowerCase();
+      return !lower.includes("cuộn") && !lower.includes("cuon");
+    };
+    const nhanGiayId = items.find(
+      (dt: any) =>
+        isNotRoll(dt.name || "") &&
+        ((dt.name || "").toLowerCase().includes("nhãn") ||
+          (dt.name || "").toLowerCase().includes("nhan")),
+    )?.id;
+    const tuiId = items.find(
+      (dt: any) =>
+        isNotRoll(dt.name || "") &&
+        ((dt.name || "").toLowerCase().includes("túi") ||
+          (dt.name || "").toLowerCase().includes("tui")),
+    )?.id;
+
+    if (selectedDesignTypeId === 999001) {
+      return { designTypeIdForApi: nhanGiayId ?? 999001, isMetalineForApi: true };
+    }
+    if (selectedDesignTypeId === 999002) {
+      return { designTypeIdForApi: tuiId ?? 999002, isMetalineForApi: true };
+    }
+    if (nhanGiayId && selectedDesignTypeId === nhanGiayId) {
+      return { designTypeIdForApi: nhanGiayId, isMetalineForApi: false };
+    }
+    if (tuiId && selectedDesignTypeId === tuiId) {
+      return { designTypeIdForApi: tuiId, isMetalineForApi: false };
+    }
+    return { designTypeIdForApi: selectedDesignTypeId, isMetalineForApi: undefined as boolean | undefined };
+  }, [selectedDesignTypeId, designTypesData]);
+
   const isSearchingByDesignCode = debouncedDesignCode.trim().length > 0;
 
   const { data: availableDesignsData, isLoading: isLoadingDesigns } =
@@ -519,7 +562,8 @@ export default function PrepressList() {
       viewMode === "designs" || isSearchActiveAndEmpty || isSearchingByDesignCode
         ? {
           materialTypeId: viewMode === "designs" ? materialTypeIdForApi : null,
-          designTypeId: viewMode === "designs" ? selectedDesignTypeId : null,
+          designTypeId: viewMode === "designs" ? designTypeIdForApi : null,
+          isMetaline: viewMode === "designs" ? isMetalineForApi : undefined,
           designCode: designCodeForApi,
           pageNumber: designsPage,
           pageSize: designsPageSize,
@@ -571,7 +615,6 @@ export default function PrepressList() {
   };
 
   // ===== Filter option sources =====
-  const { data: designTypesData } = useDesignTypeList({ status: "active" });
   const { data: designTypesCount = [] } =
     useProofingAvailableOrderDetailsDesignTypeSummary(true);
 

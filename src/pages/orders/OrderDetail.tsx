@@ -46,6 +46,7 @@ import {
   RefreshCw,
   Search,
   Check,
+  Crown,
 } from "lucide-react";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -2307,10 +2308,15 @@ export default function OrderDetailPage() {
                     </Avatar>
                     <div className="flex-1 min-w-0">
                       {/* Customer Name */}
-                      <div className="flex items-center gap-2 group">
-                        <p className="font-semibold truncate">
+                      <div className="flex items-center gap-2 group flex-wrap">
+                        <p className={`font-semibold truncate ${(order as any).customerIsVip || (order as any).customer?.isVip ? "text-red-700 dark:text-red-400 font-bold" : ""}`}>
                           {customerName || "Chưa có tên"}
                         </p>
+                        {Boolean((order as any).customerIsVip || (order as any).customer?.isVip) && (
+                          <Badge className="h-5 px-1.5 text-[10px] font-black bg-red-600 text-white border-none inline-flex items-center gap-0.5 shrink-0">
+                            <Crown className="h-3 w-3 text-amber-300 fill-amber-300" /> KHÁCH VIP
+                          </Badge>
+                        )}
                       </div>
                       {/* Customer Company Name */}
                       {customerCompanyName && (

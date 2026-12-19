@@ -501,3 +501,61 @@ export const useRecalculateAllCustomerDebts = () => {
   });
 };
 
+// ================== TOGGLE CUSTOMER VIP ==================
+// PATCH /customers/{id}/vip
+export const useToggleCustomerVip = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      customerId,
+      designId,
+      isVip,
+    }: {
+      customerId?: number | null;
+      designId?: number | null;
+      isVip: boolean;
+    }) => {
+      let targetCustomerId = customerId;
+      if (!targetCustomerId && designId) {
+        const designRes = await apiRequest.get<{
+          customerId?: number | null;
+          customer?: { id?: number | null } | null;
+        }>(API_SUFFIX.DESIGN_BY_ID(designId));
+        targetCustomerId = designRes.data?.customerId ?? designRes.data?.customer?.id ?? null;
+      }
+      if (!targetCustomerId) {
+        throw new Error("Không tìm thấy thông tin khách hàng của thiết kế này");
+      }
+      const res = await apiRequest.patch<CustomerResponse>(
+        API_SUFFIX.CUSTOMER_VIP(targetCustomerId),
+        { isVip }
+      );
+      return { data: res.data, customerId: targetCustomerId };
+    },
+    onSuccess: ({ data, customerId }, { isVip }) => {
+      queryClient.invalidateQueries({ queryKey: ["customer", customerId] });
+      queryClient.invalidateQueries({ queryKey: customerKeys.detail(customerId) });
+      queryClient.invalidateQueries({ queryKey: customerKeys.all });
+      queryClient.invalidateQueries({ queryKey: ["customers"] });
+      queryClient.invalidateQueries({ queryKey: ["designs"] });
+      queryClient.invalidateQueries({ queryKey: ["ready-designs"] });
+      queryClient.invalidateQueries({ queryKey: ["proofing-orders"] });
+      queryClient.invalidateQueries({ queryKey: ["orders"] });
+      queryClient.invalidateQueries({ queryKey: ["print-orders"] });
+      queryClient.invalidateQueries({ queryKey: ["production-orders"] });
+      queryClient.invalidateQueries({ queryKey: ["availableOrdersForDelivery"] });
+
+      toast.success(
+        isVip
+          ? `Đã đánh dấu ${data?.companyName || data?.name || "khách hàng"} là Khách VIP`
+          : `Đã bỏ đánh dấu VIP cho ${data?.companyName || data?.name || "khách hàng"}`
+      );
+    },
+    onError: (error: any) => {
+      toast.error("Không thể cập nhật trạng thái VIP", {
+        description: error?.response?.data?.message || error?.message,
+      });
+    },
+  });
+};
+

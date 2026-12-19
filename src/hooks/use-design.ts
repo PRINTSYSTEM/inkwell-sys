@@ -525,7 +525,7 @@ export const useUpdateReadyDesign = () => {
 
   const { data, loading, error, execute, reset } = useAsyncCallback<
     ReadyDesignResponse,
-    [{ id: number; data: UpdateReadyDesignRequest }]
+    [{ id: number; data: UpdateReadyDesignRequest & { isReprint?: boolean } }]
   >(async ({ id, data }) => {
     const res = await apiRequest.put<ReadyDesignResponse>(
       API_SUFFIX.READY_DESIGNS_BY_ID(id),
@@ -534,13 +534,19 @@ export const useUpdateReadyDesign = () => {
     return res.data;
   });
 
-  const mutate = async (payload: { id: number; data: UpdateReadyDesignRequest }) => {
+  const mutate = async (payload: {
+    id: number;
+    data: UpdateReadyDesignRequest & { isReprint?: boolean };
+  }) => {
     try {
       const result = await execute(payload);
 
-      // Invalidate ready-designs list to trigger refetch
+      // Invalidate ready-designs & prepress lists to trigger refetch
       queryClient.invalidateQueries({
         queryKey: ["ready-designs"],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ["proofing-orders"],
       });
 
       toast.success("Thành công", {
@@ -823,6 +829,56 @@ export const useMarkDesignUrgent = () => {
     mutate,
     reset,
   };
+};
+
+// PUT /api/designs/{id}/reprint-flag
+export const useToggleDesignReprint = () => {
+  const queryClient = useQueryClient();
+
+  const { data, loading, error, execute, reset } = useAsyncCallback<
+    DesignResponse,
+    [{ id: number; isReprint: boolean }]
+  >(async ({ id, isReprint }) => {
+    const res = await apiRequest.put<DesignResponse>(
+      API_SUFFIX.DESIGN_REPRINT_FLAG(id),
+      { isReprint }
+    );
+    return res.data;
+  });
+
+  const mutate = async (payload: { id: number; isReprint: boolean }) => {
+    try {
+      const result = await execute(payload);
+
+      queryClient.invalidateQueries({ queryKey: designKeys.detail(payload.id) });
+      queryClient.invalidateQueries({ queryKey: designKeys.all });
+      queryClient.invalidateQueries({ queryKey: ["ready-designs"] });
+      queryClient.invalidateQueries({ queryKey: ["proofing-orders"] });
+      queryClient.invalidateQueries({ queryKey: ["print-orders"] });
+      queryClient.invalidateQueries({ queryKey: ["production-orders"] });
+      queryClient.invalidateQueries({ queryKey: ["availableOrdersForDelivery"] });
+
+      toast.success("Thành công", {
+        description: payload.isReprint
+          ? "Đã đánh dấu Đơn in lại (ưu tiên lên bài trong ngày)"
+          : "Đã tắt đánh dấu Đơn in lại",
+      });
+
+      return result;
+    } catch (err: unknown) {
+      const error = err as {
+        response?: { data?: { message?: string } };
+        message?: string;
+      };
+      const msg = error.response?.data?.message || error.message || "Lỗi không xác định";
+      toast.error("Thất bại", {
+        description: msg,
+      });
+      throw err;
+    }
+  };
+
+  return { data, loading, error, mutate, reset };
 };
 
 // PUT /api/designs/{id}/code

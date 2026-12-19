@@ -24,6 +24,7 @@ import {
   Factory,
   Layers,
   Sparkles,
+  Crown,
 } from "lucide-react";
 import { format } from "date-fns";
 import { cn } from "@/lib/utils";
@@ -414,12 +415,16 @@ export function ProductionListTable({
                 const isCompleted = statusLabel.toLowerCase().includes("hoàn thành") || statusLabel.toLowerCase().includes("done");
 
                 const isUrgent = item.isUrgent || item.isRush || item.priority === "urgent" || item.priority === "high" || item.proofingOrder?.isUrgent || item.isUrgentOrder;
+                const isReprint = Boolean((item as any).isReprint || (item.proofingOrder as any)?.isReprint);
+                const isVip = Boolean((item as any).customerIsVip || (item.proofingOrder as any)?.hasVipCustomer);
 
                 return (
                   <TableRow
                     key={item.id}
                     className={cn(
                       "hover:bg-muted/60 transition-colors cursor-pointer border-b",
+                      isReprint && !isSelected && "bg-fuchsia-50/60 hover:bg-fuchsia-100/60 border-l-4 border-l-fuchsia-600",
+                      !isReprint && isVip && !isSelected && "bg-red-50/60 hover:bg-red-100/60 border-l-4 border-l-red-600",
                       isSelected && "bg-amber-50/50 dark:bg-amber-950/20"
                     )}
                     onClick={() => onSelectOrder && onSelectOrder(item)}
@@ -435,10 +440,20 @@ export function ProductionListTable({
                     {/* Mã lệnh */}
                     <TableCell className="py-1.5 font-bold font-mono text-primary hover:underline">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <span>{orderCode}</span>
+                        <span className={cn(isVip && "text-red-700")}>{orderCode}</span>
+                        {isReprint && (
+                          <Badge className="bg-fuchsia-600 text-white text-[9px] font-black uppercase px-1.5 py-0.5 border-none shrink-0 inline-flex items-center gap-0.5">
+                            <RotateCcw className="h-2.5 w-2.5" /> IN LẠI
+                          </Badge>
+                        )}
                         {isUrgent && (
                           <Badge className="bg-red-500 text-white text-[9px] font-black uppercase px-1.5 py-0.5 animate-pulse border-none shrink-0">
                             🔥 GẤP
+                          </Badge>
+                        )}
+                        {isVip && (
+                          <Badge className="bg-red-600 text-white text-[9px] font-black uppercase px-1.5 py-0.5 border-none shrink-0 inline-flex items-center gap-0.5">
+                            <Crown className="h-2.5 w-2.5 text-amber-300 fill-amber-300" /> VIP
                           </Badge>
                         )}
                       </div>

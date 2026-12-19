@@ -1109,15 +1109,42 @@ export default function AccountingDebtReport() {
                                   : "—"}
                               </TableCell>
                               <TableCell>
-                                <Badge
-                                  variant={
-                                    item.changeType === "payment"
-                                      ? "default"
-                                      : "secondary"
+                                {(() => {
+                                  const rawType = (item.changeType as string | null) || "";
+                                  const normalized = rawType.trim().toLowerCase();
+                                  let label = rawType || "—";
+                                  let variant: "default" | "secondary" | "outline" = "secondary";
+                                  let className = "";
+
+                                  if (normalized === "cashreceipt" || normalized === "cash_receipt") {
+                                    label = "Phiếu thu";
+                                    variant = "default";
+                                    className = "bg-emerald-600 hover:bg-emerald-600 text-white";
+                                  } else if (normalized === "payment" || normalized === "payment_received") {
+                                    label = "Thanh toán";
+                                    variant = "default";
+                                    className = "bg-emerald-600 hover:bg-emerald-600 text-white";
+                                  } else if (normalized === "deposit" || normalized === "deposit_received") {
+                                    label = "Nhận cọc";
+                                    variant = "default";
+                                    className = "bg-blue-600 hover:bg-blue-600 text-white";
+                                  } else if (normalized === "order" || normalized === "order_created") {
+                                    label = "Phát sinh đơn hàng";
+                                    variant = "secondary";
+                                  } else if (normalized === "adjustment" || normalized === "debt_adjustment") {
+                                    label = "Điều chỉnh";
+                                    variant = "outline";
+                                  } else if (normalized === "openingbalance" || normalized === "opening_balance") {
+                                    label = "Số dư đầu kỳ";
+                                    variant = "outline";
                                   }
-                                >
-                                  {(item.changeType as string | null) || "—"}
-                                </Badge>
+
+                                  return (
+                                    <Badge variant={variant} className={className}>
+                                      {label}
+                                    </Badge>
+                                  );
+                                })()}
                               </TableCell>
                               <TableCell>{item.orderCode || "—"}</TableCell>
                               <TableCell>
