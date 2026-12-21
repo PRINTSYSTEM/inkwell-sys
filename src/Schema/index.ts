@@ -24,6 +24,7 @@ export * from "./plate-export.schema";
 export * from "./die-export.schema";
 export * from "./die.schema";
 export * from "./vendor.schema";
+export * from "./vendor-payment.schema";
 export * from "./stock.schema";
 
 // 8-Layer Material Hierarchy Schemas

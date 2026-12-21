@@ -33,6 +33,8 @@ interface ProductionListFilterProps {
   designTypes?: any[];
   deliverySlaFilter?: string;
   onDeliverySlaFilterChange?: (value: string) => void;
+  reprintOnly?: boolean;
+  onReprintOnlyChange?: (value: boolean) => void;
   productMaterialFilter?: string;
   onProductMaterialChange?: (value: string) => void;
   assigneeFilter?: string;
@@ -79,6 +81,8 @@ export function ProductionListFilter({
   designTypes = [],
   deliverySlaFilter = "ALL",
   onDeliverySlaFilterChange,
+  reprintOnly = false,
+  onReprintOnlyChange,
   onResetFilters,
   onOpenDelayReport,
 }: ProductionListFilterProps) {
@@ -328,6 +332,25 @@ export function ProductionListFilter({
       </Popover>
 
       {/* Action buttons */}
+      {onReprintOnlyChange && (
+        <Button
+          type="button"
+          variant={reprintOnly ? "default" : "outline"}
+          size="sm"
+          onClick={() => onReprintOnlyChange(!reprintOnly)}
+          className={cn(
+            "h-8 text-xs font-bold gap-1 px-2.5 cursor-pointer transition-colors",
+            reprintOnly
+              ? "bg-fuchsia-600 hover:bg-fuchsia-700 text-white border-fuchsia-600"
+              : "bg-card text-fuchsia-700 border-fuchsia-200 hover:bg-fuchsia-50"
+          )}
+          title="Chỉ hiển thị lệnh sản xuất có đơn in lại"
+        >
+          <RotateCcw className="w-3.5 h-3.5" />
+          <span>In lại</span>
+        </Button>
+      )}
+
       {onResetFilters && (
         <Button
           variant="outline"

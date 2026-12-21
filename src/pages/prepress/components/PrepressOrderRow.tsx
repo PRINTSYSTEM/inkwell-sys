@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
-import { ChevronDown, FileImage, Copy } from "lucide-react";
+import { ChevronDown, FileImage, Copy, RotateCcw, Crown, Loader2 } from "lucide-react";
+import { useToggleCustomerVip } from "@/hooks/use-customer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
@@ -141,19 +142,96 @@ function DesignCodeHoverCard({
   highlightText: (text: string, term: string) => any;
 }) {
   const [isOpen, setIsOpen] = useState(false);
+  const toggleVipMutation = useToggleCustomerVip();
+  const [isTogglingVip, setIsTogglingVip] = useState(false);
   const code = pod.design?.code || "—";
+  const isPodReprint = Boolean(pod.isReprint || pod.design?.isReprint);
+  const isPodVip = Boolean(pod.customerIsVip || pod.design?.customerIsVip || pod.design?.customer?.isVip);
+  const customerId =
+    pod.design?.customer?.id ??
+    pod.design?.customerId ??
+    pod.customerId ??
+    null;
+  const designId = pod.design?.id ?? pod.designId ?? null;
+
+  const handleToggleVip = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!customerId && !designId) {
+      toast.error("Không tìm thấy thông tin khách hàng của thiết kế này");
+      return;
+    }
+    setIsTogglingVip(true);
+    try {
+      await toggleVipMutation.mutateAsync({
+        customerId,
+        designId,
+        isVip: !isPodVip,
+      });
+    } catch {
+      // Handled in mutation onError
+    } finally {
+      setIsTogglingVip(false);
+    }
+  };
 
   return (
     <HoverCard openDelay={300} onOpenChange={setIsOpen}>
       <HoverCardTrigger asChild>
         <div className="flex items-center gap-1.5 min-h-5 whitespace-nowrap cursor-help">
-          <span className="text-blue-600 dark:text-blue-400 hover:underline font-mono font-semibold whitespace-nowrap">
+          <span
+            className={cn(
+              "hover:underline font-mono font-semibold whitespace-nowrap",
+              isPodVip
+                ? "text-red-700 dark:text-red-400 font-bold"
+                : isPodReprint
+                  ? "text-orange-700 dark:text-orange-400 font-bold"
+                  : "text-blue-600 dark:text-blue-400",
+            )}
+          >
             {highlightText(code, debouncedSearchTerm.trim())}
           </span>
+          {isPodReprint && (
+            <span className="bg-orange-600 text-white text-[9px] px-1 py-0.5 rounded font-bold uppercase tracking-wide shrink-0 inline-flex items-center gap-0.5">
+              <RotateCcw className="h-2.5 w-2.5" />
+              In lại
+            </span>
+          )}
           {pod.isUrgent && (
             <span className="bg-red-500 text-white text-[9px] px-1 py-0.5 rounded font-bold uppercase tracking-wide shrink-0">
               Gấp
             </span>
+          )}
+          {isPodVip ? (
+            <button
+              type="button"
+              onClick={handleToggleVip}
+              disabled={isTogglingVip}
+              className="bg-red-600 hover:bg-red-700 text-white text-[9px] px-1 py-0.5 rounded font-bold uppercase tracking-wide shrink-0 inline-flex items-center gap-0.5 cursor-pointer disabled:opacity-60"
+              title="Bấm để bỏ đánh dấu Khách hàng VIP"
+            >
+              {isTogglingVip ? (
+                <Loader2 className="h-2.5 w-2.5 animate-spin" />
+              ) : (
+                <Crown className="h-2.5 w-2.5 text-amber-300 fill-amber-300" />
+              )}
+              VIP
+            </button>
+          ) : (
+            (customerId || designId) && (
+              <button
+                type="button"
+                onClick={handleToggleVip}
+                disabled={isTogglingVip}
+                className="text-muted-foreground/50 hover:text-red-600 hover:bg-red-50 p-0.5 rounded shrink-0 transition-colors cursor-pointer disabled:opacity-60"
+                title="Đánh dấu khách hàng của thiết kế này là VIP"
+              >
+                {isTogglingVip ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Crown className="h-3 w-3" />
+                )}
+              </button>
+            )
           )}
           {code !== "—" && (
             <Button
@@ -251,6 +329,18 @@ export const PrepressOrderRow = React.memo(function PrepressOrderRow({
   }, [designs, debouncedSearchTerm]);
 
   const showAllDesigns = showAllDesignsByDefault || searchMatchesDesignCode || isDesignsExpanded;
+
+  const hasReprint = useMemo(
+    () => Boolean(order.isReprint) || designs.some((pod: any) => pod.isReprint || pod.design?.isReprint),
+    [order.isReprint, designs],
+  );
+
+  const hasVipCustomer = useMemo(
+    () =>
+      Boolean(order.hasVipCustomer) ||
+      designs.some((pod: any) => pod.customerIsVip || pod.design?.customerIsVip || pod.design?.customer?.isVip),
+    [order.hasVipCustomer, designs],
+  );
 
   const isUrgent = useMemo(() => {
     if (designs.some((pod: any) => pod.isUrgent)) return true;
@@ -350,7 +440,11 @@ export const PrepressOrderRow = React.memo(function PrepressOrderRow({
       <TableRow
         className={cn(
           "h-10 cursor-pointer group hover:bg-muted/50 transition-colors",
-          isUrgent && "bg-rose-50/60 hover:bg-rose-100/60 border-l-4 border-l-rose-500 dark:bg-rose-950/20 dark:hover:bg-rose-900/20 dark:border-l-rose-600"
+          hasReprint
+            ? "bg-orange-50/70 hover:bg-orange-100/70 border-l-4 border-l-orange-600 dark:bg-orange-950/25 dark:hover:bg-orange-900/25"
+            : hasVipCustomer
+              ? "bg-red-50/70 hover:bg-red-100/70 border-l-4 border-l-red-600 dark:bg-red-950/25 dark:hover:bg-red-900/25"
+              : isUrgent && "bg-rose-50/60 hover:bg-rose-100/60 border-l-4 border-l-rose-500 dark:bg-rose-950/20 dark:hover:bg-rose-900/20 dark:border-l-rose-600"
         )}
         onClick={() => onNavigate(order.id)}
       >
@@ -387,9 +481,29 @@ export const PrepressOrderRow = React.memo(function PrepressOrderRow({
           </div>
         </TableCell>
         <TableCell className="py-3 font-semibold align-top min-w-[120px] w-32 whitespace-nowrap">
-          {shouldShowExpand && orderCodeMatches
-            ? highlightText(order.code || "", debouncedSearchTerm.trim())
-            : order.code}
+          <div className="flex flex-col gap-1">
+            <span className={cn(hasVipCustomer && "text-red-700 dark:text-red-400 font-bold")}>
+              {shouldShowExpand && orderCodeMatches
+                ? highlightText(order.code || "", debouncedSearchTerm.trim())
+                : order.code}
+            </span>
+            {(hasReprint || hasVipCustomer) && (
+              <div className="flex items-center gap-1 flex-wrap">
+                {hasReprint && (
+                  <Badge className="bg-orange-600 hover:bg-orange-600 text-white text-[9px] px-1.5 py-0 h-4 gap-0.5 font-bold">
+                    <RotateCcw className="h-2.5 w-2.5" />
+                    IN LẠI
+                  </Badge>
+                )}
+                {hasVipCustomer && (
+                  <Badge className="bg-red-600 hover:bg-red-600 text-white text-[9px] px-1.5 py-0 h-4 gap-0.5 font-bold">
+                    <Crown className="h-2.5 w-2.5 text-amber-300 fill-amber-300" />
+                    VIP
+                  </Badge>
+                )}
+              </div>
+            )}
+          </div>
         </TableCell>
 
         <TableCell className="py-3 font-semibold text-xs align-top min-w-[100px] w-28 whitespace-nowrap">

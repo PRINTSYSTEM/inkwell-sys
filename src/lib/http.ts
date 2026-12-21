@@ -140,18 +140,18 @@ const createApiInstance = (): AxiosInstance => {
           authUtils.clearAuthData();
           window.location.href = "/login";
         } else if (status === 403) {
-          console.error("❌ Access Denied:", data.message || "Forbidden");
+          console.error("❌ Access Denied:", data?.message || "Forbidden");
         } else if (status >= 500) {
           console.error(
             "❌ Server Error:",
-            data.message || "Internal Server Error"
+            data?.message || "Internal Server Error"
           );
         }
 
         console.error("❌ API Error:", {
           status,
           url: error.config?.url,
-          message: data.message || error.message,
+          message: data?.message || error.message,
         });
       } else if (error.request) {
         console.error("❌ Network Error:", error.message);

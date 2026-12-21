@@ -267,9 +267,14 @@ export const isItemAvailableForProofing = (od: any): boolean => {
   return true;
 };
 
+export type AvailableOrderDetailsForProofingParams =
+  ProofingOrderAvailableOrderDetailsParams & {
+    isMetaline?: boolean | null;
+  };
+
 // GET /proofing-orders/available-order-details
 export const useAvailableOrderDetailsForProofing = (
-  params?: ProofingOrderAvailableOrderDetailsParams,
+  params?: AvailableOrderDetailsForProofingParams,
 ) => {
   return useQuery({
     // Use specific value in queryKey instead of object to ensure proper refetch
@@ -278,54 +283,49 @@ export const useAvailableOrderDetailsForProofing = (
       "available-order-details",
       params?.materialTypeId ?? null,
       params?.designTypeId ?? null,
+      params?.isMetaline ?? null,
       params?.designCode ?? null,
       params?.pageNumber ?? 1,
-      params?.pageSize ?? 10,
+      params?.pageSize ?? 50,
     ],
     queryFn: async () => {
-      // 1. Fetch design types to resolve IDs
-      const designTypesRes = await apiRequest.get<any>(API_SUFFIX.DESIGN_TYPES);
-      const designTypes = Array.isArray(designTypesRes.data)
-        ? designTypesRes.data
-        : (designTypesRes.data.items ?? []);
-      const nhanGiayType = designTypes.find((dt: any) =>
-        dt.name.toLowerCase().includes("nhãn") || dt.name.toLowerCase().includes("nhan")
-      );
-      const tuiType = designTypes.find((dt: any) =>
-        dt.name.toLowerCase().includes("túi") || dt.name.toLowerCase().includes("tui")
-      );
-      const nhanGiayId = nhanGiayType?.id || 0;
-      const tuiId = tuiType?.id || 0;
-
-      // 2. Resolve parameters for backend
+      // 1. Resolve parameters for backend
       const normalizedParams = normalizeParams(params ?? {});
       const reqDesignTypeId = params?.designTypeId;
+      const apiParams: Record<string, unknown> = { ...normalizedParams };
 
-      let finalDesignTypeId = reqDesignTypeId;
-      let needClientFiltering = false;
-
-      if (reqDesignTypeId === 999001) {
-        finalDesignTypeId = nhanGiayId;
-        needClientFiltering = true;
-      } else if (reqDesignTypeId === 999002) {
-        finalDesignTypeId = tuiId;
-        needClientFiltering = true;
-      } else if (reqDesignTypeId === nhanGiayId || reqDesignTypeId === tuiId) {
-        needClientFiltering = true;
+      // Fallback resolution if caller passes virtual Metaline IDs (999001 / 999002)
+      if (reqDesignTypeId === 999001 || reqDesignTypeId === 999002) {
+        const designTypesRes = await apiRequest.get<any>(API_SUFFIX.DESIGN_TYPES);
+        const designTypes = Array.isArray(designTypesRes.data)
+          ? designTypesRes.data
+          : (designTypesRes.data.items ?? []);
+        const isNotRoll = (name: string) => {
+          const lower = name.toLowerCase();
+          return !lower.includes("cuộn") && !lower.includes("cuon");
+        };
+        if (reqDesignTypeId === 999001) {
+          const nhanGiayType = designTypes.find(
+            (dt: any) =>
+              isNotRoll(dt.name || "") &&
+              ((dt.name || "").toLowerCase().includes("nhãn") ||
+                (dt.name || "").toLowerCase().includes("nhan")),
+          );
+          if (nhanGiayType?.id) apiParams.designTypeId = nhanGiayType.id;
+          apiParams.isMetaline = true;
+        } else {
+          const tuiType = designTypes.find(
+            (dt: any) =>
+              isNotRoll(dt.name || "") &&
+              ((dt.name || "").toLowerCase().includes("túi") ||
+                (dt.name || "").toLowerCase().includes("tui")),
+          );
+          if (tuiType?.id) apiParams.designTypeId = tuiType.id;
+          apiParams.isMetaline = true;
+        }
       }
 
-      const apiParams = { ...normalizedParams };
-      if (finalDesignTypeId !== undefined && finalDesignTypeId !== null) {
-        apiParams.designTypeId = finalDesignTypeId;
-      }
-
-      // If we are filtering client side, fetch a large list to do correct pagination
-      if (needClientFiltering) {
-        apiParams.pageSize = 1000;
-        apiParams.pageNumber = 1;
-      }
-
-      // API returns OrderDetailResponsePaginate
+      // API returns OrderDetailResponsePaginate (already sorted by BE: IsUrgent DESC -> Design.CreatedAt DESC -> DesignId DESC)
       const res = await apiRequest.get<OrderDetailResponsePaginate>(
         API_SUFFIX.PROOFING_AVAILABLE_ORDER_DETAILS,
         { params: apiParams },
@@ -357,8 +357,9 @@ export const useAvailableOrderDetailsForProofing = (
           const lowerDesignName = designTypeName.toLowerCase();
           const lowerMaterialName = (design.materialType?.name || "").toLowerCase();
           const isMetaline = lowerMaterialName.includes("metaline") || lowerMaterialName.includes("metalize");
+          const isRollType = lowerDesignName.includes("cuộn") || lowerDesignName.includes("cuon");
 
-          if (isMetaline) {
+          if (isMetaline && !isRollType) {
             if (lowerDesignName.includes("nhãn") || lowerDesignName.includes("nhan")) {
               designTypeId = 999001;
               designTypeName = "Nhãn Metaline";
@@ -398,7 +399,23 @@ export const useAvailableOrderDetailsForProofing = (
             designUpdatedAt: design.updatedAt || undefined,
             designId: od.designId || design?.id, // Store designId for fallback fetching if needed
             isUrgent: (od as any).isUrgent ?? (od as any).readyDesign?.isUrgent ?? (design as any).isUrgent ?? false,
+            isReprint: (od as any).isReprint ?? (od as any).readyDesign?.isReprint ?? (design as any).isReprint ?? false,
+            customerIsVip:
+              (od as any).customerIsVip ??
+              (od as any).readyDesign?.customerIsVip ??
+              (design as any).customerIsVip ??
+              (design as any).customer?.isVip ??
+              (od as any).order?.customer?.isVip ??
+              false,
             orderCode: od.orderCode || undefined,
+            customerId:
+              (design as any).customer?.id ??
+              (design as any).customerId ??
+              (od as any).customerId ??
+              (od as any).order?.customerId ??
+              (od as any).order?.customer?.id ??
+              (od as any).readyDesign?.customerId ??
+              undefined,
             customerName:
               (design as any).customer?.name ||
               (design as any).customerName ||
@@ -529,31 +546,47 @@ export const useAvailableOrderDetailsForProofing = (
         return d;
       });
 
-      // Client-side filter
-      if (needClientFiltering) {
-        if (reqDesignTypeId === 999001) {
-          designs = designs.filter((d) => d.designTypeId === 999001);
-        } else if (reqDesignTypeId === 999002) {
-          designs = designs.filter((d) => d.designTypeId === 999002);
-        } else if (reqDesignTypeId === nhanGiayId) {
-          designs = designs.filter((d) => d.designTypeId === nhanGiayId);
-        } else if (reqDesignTypeId === tuiId) {
-          designs = designs.filter((d) => d.designTypeId === tuiId);
-        }
+      // Defensive filter if running against older BE that hasn't deployed `isMetaline` query param yet
+      const effectiveIsMetaline =
+        typeof apiParams.isMetaline === "boolean" ? apiParams.isMetaline : undefined;
+      const beforeMetalineFilterCount = designs.length;
+      if (effectiveIsMetaline !== undefined) {
+        designs = designs.filter((d) => {
+          const matLower = (d.materialTypeName || "").toLowerCase();
+          const itemIsMetaline =
+            matLower.includes("metaline") || matLower.includes("metalize");
+          return effectiveIsMetaline ? itemIsMetaline : !itemIsMetaline;
+        });
       }
+      const hadClientMetalineDrop = designs.length !== beforeMetalineFilterCount;
 
-      // Calculate totals for response based on filtered array
-      const totalCount = designs.length;
-      const requestedPage = params?.pageNumber ?? 1;
-      const requestedPageSize = params?.pageSize ?? 10;
-      const totalPages = Math.max(1, Math.ceil(totalCount / requestedPageSize));
+      // Defensive sort matching BE contract (IsReprint DESC -> IsUrgent DESC -> Customer.IsVip DESC -> Design.CreatedAt DESC -> DesignId DESC)
+      designs.sort((a, b) => {
+        if (a.isReprint && !b.isReprint) return -1;
+        if (!a.isReprint && b.isReprint) return 1;
+        if (a.isUrgent && !b.isUrgent) return -1;
+        if (!a.isUrgent && b.isUrgent) return 1;
+        if (a.customerIsVip && !b.customerIsVip) return -1;
+        if (!a.customerIsVip && b.customerIsVip) return 1;
+        const aRaw = a.designCreatedAt || a.createdAt;
+        const bRaw = b.designCreatedAt || b.createdAt;
+        const aTime = aRaw ? new Date(aRaw).getTime() : 0;
+        const bTime = bRaw ? new Date(bRaw).getTime() : 0;
+        const timeDiff =
+          (Number.isNaN(bTime) ? 0 : bTime) - (Number.isNaN(aTime) ? 0 : aTime);
+        if (timeDiff !== 0) return timeDiff;
+        return (b.designId ?? 0) - (a.designId ?? 0);
+      });
 
-      // Paginate client-side if we fetched large pageSize
-      if (needClientFiltering) {
-        const start = (requestedPage - 1) * requestedPageSize;
-        const end = start + requestedPageSize;
-        designs = designs.slice(start, end);
-      }
+      // Server pagination metadata from BE (already filtered by designTypeId + isMetaline and sorted by BE)
+      const requestedPage = res.data.page ?? params?.pageNumber ?? 1;
+      const requestedPageSize = res.data.size ?? params?.pageSize ?? 50;
+      const totalCount = hadClientMetalineDrop
+        ? designs.length
+        : (res.data.total ?? designs.length);
+      const totalPages = hadClientMetalineDrop
+        ? Math.max(1, Math.ceil(totalCount / requestedPageSize))
+        : (res.data.totalPages ?? Math.max(1, Math.ceil(totalCount / requestedPageSize)));
 
       // Extract unique design types with counts (for types summary when params has no type filter)
       const designTypeMap = new Map<
@@ -638,10 +671,14 @@ export const useProofingAvailableOrderDetailsDesignTypeSummary = (
       const orderDetails = res.data.items ?? [];
 
       const counts: Record<number, number> = {};
+      const designTypeNameById = new Map<number, string>();
 
       // Initialize count for all design types
       designTypes.forEach((dt: any) => {
         counts[dt.id] = 0;
+        if (typeof dt.id === "number") {
+          designTypeNameById.set(dt.id, dt.name || "");
+        }
       });
       counts[999001] = 0; // Nhãn Metaline
       counts[999002] = 0; // Túi Metaline
@@ -649,16 +686,26 @@ export const useProofingAvailableOrderDetailsDesignTypeSummary = (
       orderDetails.forEach((od) => {
         if (!isItemAvailableForProofing(od)) return;
         const design = od.design;
+        if (!design) return;
 
         let designTypeId = design.designTypeId;
-        const designTypeName = design.designType?.name || "";
-        const materialTypeName = design.materialType?.name || "";
+        const designTypeName =
+          design.designType?.name ||
+          (design as any).designTypeName ||
+          (designTypeId != null ? designTypeNameById.get(designTypeId) : "") ||
+          "";
+        const materialTypeName =
+          design.materialType?.name ||
+          (design as any).materialTypeName ||
+          (od as any).materialTypeName ||
+          "";
 
         const lowerDesignName = designTypeName.toLowerCase();
         const lowerMaterialName = materialTypeName.toLowerCase();
         const isMetaline = lowerMaterialName.includes("metaline") || lowerMaterialName.includes("metalize");
+        const isRollType = lowerDesignName.includes("cuộn") || lowerDesignName.includes("cuon");
 
-        if (isMetaline) {
+        if (isMetaline && !isRollType) {
           if (lowerDesignName.includes("nhãn") || lowerDesignName.includes("nhan")) {
             designTypeId = 999001;
           } else if (lowerDesignName.includes("túi") || lowerDesignName.includes("tui")) {
@@ -1105,21 +1152,24 @@ export const useCompleteProofingOrder = () => {
 
   const { data, loading, error, execute, reset } = useAsyncCallback<
     ProofingOrderResponse,
-    [number]
-  >(async (id: number) => {
+    [number, boolean?]
+  >(async (id: number, forceEmpty?: boolean) => {
     const res = await apiRequest.put<ProofingOrderResponse>(
       API_SUFFIX.PROOFING_COMPLETE(id),
+      undefined,
+      forceEmpty ? { params: { forceEmpty: true } } : undefined,
     );
     return res.data;
   });
 
-  const mutate = async (id: number) => {
+  const mutate = async (id: number, options?: { forceEmpty?: boolean }) => {
     try {
-      const result = await execute(id);
+      const result = await execute(id, options?.forceEmpty);
 
-      if (result.id != null) {
+      const targetId = result?.id ?? id;
+      if (targetId != null) {
         queryClient.invalidateQueries({
-          queryKey: proofingKeys.detail(result.id),
+          queryKey: proofingKeys.detail(targetId),
         });
       }
       queryClient.invalidateQueries({ queryKey: proofingKeys.all });
@@ -1127,7 +1177,9 @@ export const useCompleteProofingOrder = () => {
       queryClient.invalidateQueries({ queryKey: ["production-orders"] });
 
       toast.success("Thành công", {
-        description: "Đã hoàn tất bình bài",
+        description: options?.forceEmpty
+          ? "Đã hoàn thành bình bài rỗng"
+          : "Đã hoàn tất bình bài",
       });
 
       return result;

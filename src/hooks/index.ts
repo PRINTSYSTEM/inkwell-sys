@@ -24,6 +24,7 @@ export * from "./use-invoice";
 export * from "./use-delivery-note";
 export * from "./use-accounting";
 export * from "./use-vendor";
+export * from "./use-vendor-payment";
 
 // 8-Layer Material Hierarchy Hooks
 export * from "./use-supplier-type";

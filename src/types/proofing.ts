@@ -22,6 +22,7 @@ export interface DesignItem {
   unitPrice?: number; // from OrderDetailResponse.unitPrice
   orderId: string; // from OrderDetailResponse.orderId (converted to string)
   orderCode?: string; // from design.latestOrderCode
+  customerId?: number; // from design.customer?.id
   customerName?: string; // from design.customer?.name
   customerCompanyName?: string; // from design.customer?.companyName
   processClassificationOptionName?: string; // from design.processClassification
@@ -52,6 +53,9 @@ export interface DesignItem {
   availableBackQty?: number | null; // Available quantity for back side (mặt sau) in sheets
   createdBy?: string;
   side?: "both" | "front" | "back";
+  isUrgent?: boolean;
+  isReprint?: boolean;
+  customerIsVip?: boolean;
   proofingAllocations?: ProofingAllocation[];
 }
 

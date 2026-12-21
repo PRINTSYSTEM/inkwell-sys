@@ -212,6 +212,41 @@ export const useImportVendorOpeningBalances = () => {
   });
 };
 
+export const useImportVendorOpeningBalancesFile = () => {
+  const queryClient = useQueryClient();
+  return useMutation<ImportResultResponse, Error, File>({
+    mutationFn: async (file) => {
+      const formData = new FormData();
+      formData.append("file", file);
+      const res = await apiRequest.post<ImportResultResponse>(
+        "/opening-balances/vendors/import-file",
+        formData,
+        {
+          headers: {
+            "Content-Type": "multipart/form-data",
+          },
+        }
+      );
+      return res.data;
+    },
+    onSuccess: (data) => {
+      if (data.errorCount === 0) {
+        queryClient.invalidateQueries({ queryKey: ["opening-balances", "vendors"] });
+        queryClient.invalidateQueries({ queryKey: ["vendors"] });
+        queryClient.invalidateQueries({ queryKey: ["vendor-debt-summary"] });
+        queryClient.invalidateQueries({ queryKey: ["vendor-debt-detail"] });
+        queryClient.invalidateQueries({ queryKey: ["vendor-debt-aging"] });
+        toast.success(`Import thành công ${data.successCount} nhà cung cấp!`);
+      } else {
+        toast.error(`Import thất bại: có ${data.errorCount} lỗi xảy ra.`);
+      }
+    },
+    onError: (err) => {
+      toast.error(`Lỗi import: ${err.message}`);
+    },
+  });
+};
+
 // ==========================================
 // EXCEL TEMPLATE EXPORT
 // ==========================================

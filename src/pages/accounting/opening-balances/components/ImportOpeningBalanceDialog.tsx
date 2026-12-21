@@ -10,7 +10,10 @@ import {
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { useImportCustomerOpeningBalances, useImportVendorOpeningBalances } from "@/hooks/use-opening-balance";
+import {
+  useImportCustomerOpeningBalances,
+  useImportVendorOpeningBalancesFile,
+} from "@/hooks/use-opening-balance";
 import { Loader2, Upload, AlertCircle, CheckCircle2, FileSpreadsheet } from "lucide-react";
 
 interface ImportOpeningBalanceDialogProps {
@@ -37,9 +40,10 @@ export function ImportOpeningBalanceDialog({
   const [importErrors, setImportErrors] = useState<any[]>([]);
 
   const importCustomerBalances = useImportCustomerOpeningBalances();
-  const importVendorBalances = useImportVendorOpeningBalances();
+  const importVendorBalancesFile = useImportVendorOpeningBalancesFile();
 
-  const isImporting = importCustomerBalances.isPending || importVendorBalances.isPending;
+  const isImporting =
+    importCustomerBalances.isPending || importVendorBalancesFile.isPending;
 
   const handleReset = () => {
     setFile(null);
@@ -204,15 +208,23 @@ export function ImportOpeningBalanceDialog({
         });
 
       } catch (err: any) {
-        setParseError(err.message || "Không thể parse file Excel. Vui lòng kiểm tra lại định dạng file.");
-        setFile(null);
+        if (type === "vendor") {
+          // Với NCC, BE đọc trực tiếp file .xlsx (từ dòng 5, cột A-E) nên vẫn cho phép upload dù không preview được ở client
+          setParsedData([]);
+          setPreviewRows([]);
+          setSummary({ totalCount: 0, totalAmount: 0 });
+        } else {
+          setParseError(err.message || "Không thể parse file Excel. Vui lòng kiểm tra lại định dạng file.");
+          setFile(null);
+        }
       }
     };
     reader.readAsBinaryString(selectedFile);
   };
 
   const handleImport = async () => {
-    if (parsedData.length === 0) return;
+    if (type === "customer" && parsedData.length === 0) return;
+    if (type === "vendor" && !file) return;
 
     try {
       setImportErrors([]);
@@ -230,14 +242,8 @@ export function ImportOpeningBalanceDialog({
           onOpenChange(false);
           handleReset();
         }
-      } else {
-        const payload = parsedData.map(item => ({
-          vendorCode: item.partnerCode,
-          amount: item.amount,
-          asOfDate: `${item.asOfDate}T00:00:00`,
-          note: item.note || null,
-        }));
-        const res = await importVendorBalances.mutateAsync(payload);
+      } else if (file) {
+        const res = await importVendorBalancesFile.mutateAsync(file);
         if (res.errorCount > 0) {
           setImportErrors(res.errors || []);
         } else {
@@ -300,7 +306,7 @@ export function ImportOpeningBalanceDialog({
           )}
 
           {/* Excel details preview */}
-          {file && parsedData.length > 0 && (
+          {file && (parsedData.length > 0 || type === "vendor") && (
             <div className="space-y-4">
               {/* File Info */}
               <div className="flex items-center justify-between p-3 bg-slate-50 dark:bg-stone-900 rounded-lg border border-slate-200 dark:border-stone-800">
@@ -316,48 +322,52 @@ export function ImportOpeningBalanceDialog({
                 </Button>
               </div>
 
-              {/* Summary stats */}
-              <div className="grid grid-cols-2 gap-4">
-                <div className="p-3 bg-blue-50/50 dark:bg-blue-950/10 rounded-lg border border-blue-100 dark:border-blue-900/30 text-center">
-                  <p className="text-xs text-blue-600 font-semibold">TỔNG ĐỐI TÁC</p>
-                  <p className="text-xl font-bold text-blue-800 dark:text-blue-200 mt-1">{summary.totalCount}</p>
-                </div>
-                <div className="p-3 bg-orange-50/50 dark:bg-orange-950/10 rounded-lg border border-orange-100 dark:border-orange-900/30 text-center">
-                  <p className="text-xs text-orange-600 font-semibold">TỔNG DƯ NỢ</p>
-                  <p className="text-xl font-bold text-orange-800 dark:text-orange-200 mt-1">{formatCurrency(summary.totalAmount)}</p>
-                </div>
-              </div>
+              {parsedData.length > 0 && (
+                <>
+                  {/* Summary stats */}
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="p-3 bg-blue-50/50 dark:bg-blue-950/10 rounded-lg border border-blue-100 dark:border-blue-900/30 text-center">
+                      <p className="text-xs text-blue-600 font-semibold">TỔNG ĐỐI TÁC</p>
+                      <p className="text-xl font-bold text-blue-800 dark:text-blue-200 mt-1">{summary.totalCount}</p>
+                    </div>
+                    <div className="p-3 bg-orange-50/50 dark:bg-orange-950/10 rounded-lg border border-orange-100 dark:border-orange-900/30 text-center">
+                      <p className="text-xs text-orange-600 font-semibold">TỔNG DƯ NỢ</p>
+                      <p className="text-xl font-bold text-orange-800 dark:text-orange-200 mt-1">{formatCurrency(summary.totalAmount)}</p>
+                    </div>
+                  </div>
 
-              {/* Data Table Preview */}
-              <div className="space-y-2">
-                <p className="text-xs font-semibold text-muted-foreground uppercase">Xem trước 5 hàng đầu tiên</p>
-                <div className="border border-slate-200 dark:border-stone-800 rounded-md overflow-hidden">
-                  <Table>
-                    <TableHeader className="bg-slate-50 dark:bg-stone-900">
-                      <TableRow>
-                        <TableHead className="w-[50px] text-center">STT</TableHead>
-                        <TableHead>Mã</TableHead>
-                        <TableHead>Tên đối tác</TableHead>
-                        <TableHead className="text-right">Số dư đầu kỳ</TableHead>
-                        <TableHead className="text-center">Ngày hiệu lực</TableHead>
-                        <TableHead>Ghi chú</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {previewRows.map((row, idx) => (
-                        <TableRow key={idx}>
-                          <TableCell className="text-center font-mono text-xs">{idx + 1}</TableCell>
-                          <TableCell className="font-semibold font-mono text-xs text-slate-800 dark:text-stone-300">{row.partnerCode}</TableCell>
-                          <TableCell className="text-xs max-w-[150px] truncate" title={row.partnerName}>{row.partnerName || "—"}</TableCell>
-                          <TableCell className="text-right font-mono text-xs font-bold">{formatCurrency(row.amount)}</TableCell>
-                          <TableCell className="text-center font-mono text-xs">{row.asOfDate}</TableCell>
-                          <TableCell className="text-xs max-w-[120px] truncate">{row.note || "—"}</TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
-              </div>
+                  {/* Data Table Preview */}
+                  <div className="space-y-2">
+                    <p className="text-xs font-semibold text-muted-foreground uppercase">Xem trước 5 hàng đầu tiên</p>
+                    <div className="border border-slate-200 dark:border-stone-800 rounded-md overflow-hidden">
+                      <Table>
+                        <TableHeader className="bg-slate-50 dark:bg-stone-900">
+                          <TableRow>
+                            <TableHead className="w-[50px] text-center">STT</TableHead>
+                            <TableHead>Mã</TableHead>
+                            <TableHead>Tên đối tác</TableHead>
+                            <TableHead className="text-right">Số dư đầu kỳ</TableHead>
+                            <TableHead className="text-center">Ngày hiệu lực</TableHead>
+                            <TableHead>Ghi chú</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {previewRows.map((row, idx) => (
+                            <TableRow key={idx}>
+                              <TableCell className="text-center font-mono text-xs">{idx + 1}</TableCell>
+                              <TableCell className="font-semibold font-mono text-xs text-slate-800 dark:text-stone-300">{row.partnerCode}</TableCell>
+                              <TableCell className="text-xs max-w-[150px] truncate" title={row.partnerName}>{row.partnerName || "—"}</TableCell>
+                              <TableCell className="text-right font-mono text-xs font-bold">{formatCurrency(row.amount)}</TableCell>
+                              <TableCell className="text-center font-mono text-xs">{row.asOfDate}</TableCell>
+                              <TableCell className="text-xs max-w-[120px] truncate">{row.note || "—"}</TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
           )}
 
@@ -383,7 +393,11 @@ export function ImportOpeningBalanceDialog({
           </Button>
           <Button
             onClick={handleImport}
-            disabled={isImporting || parsedData.length === 0 || importErrors.length > 0}
+            disabled={
+              isImporting ||
+              (type === "customer" ? parsedData.length === 0 : !file) ||
+              importErrors.length > 0
+            }
           >
             {isImporting ? (
               <>

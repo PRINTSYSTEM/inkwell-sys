@@ -29,6 +29,8 @@ import {
   Sparkles,
   Layers,
   Eye,
+  RotateCcw,
+  Crown,
 } from "lucide-react";
 import { format } from "date-fns";
 import { toast } from "sonner";
@@ -365,6 +367,8 @@ export function ProductionOrderDetailDrawer({
       : [];
 
   const isUrgent = (order as any).isUrgent || (order as any).isRush || (order as any).priority === "urgent" || (order as any).priority === "high" || (order as any).proofingOrder?.isUrgent || (order as any).isUrgentOrder;
+  const isReprint = Boolean((order as any).isReprint || (order as any).proofingOrder?.isReprint);
+  const isVip = Boolean((order as any).customerIsVip || (order as any).proofingOrder?.hasVipCustomer);
 
   return (
     <Sheet open={isOpen} onOpenChange={(open) => !open && onClose()}>
@@ -376,13 +380,23 @@ export function ProductionOrderDetailDrawer({
         {/* Header */}
         <div className="p-4 border-b bg-card flex items-center justify-between">
           <div className="flex items-center gap-2 flex-wrap">
-            <h2 className="text-lg font-black font-mono text-primary">{orderCode}</h2>
+            <h2 className={cn("text-lg font-black font-mono text-primary", isVip && "text-red-700")}>{orderCode}</h2>
             <Badge variant="outline" className="text-xs font-extrabold bg-blue-50 text-blue-800 border-blue-200">
               {flowCode}
             </Badge>
+            {isReprint && (
+              <Badge className="bg-fuchsia-600 text-white text-[10px] font-black uppercase px-2 py-0.5 border-none inline-flex items-center gap-1">
+                <RotateCcw className="w-3 h-3" /> ĐƠN IN LẠI
+              </Badge>
+            )}
             {isUrgent && (
               <Badge className="bg-red-500 text-white text-[10px] font-black uppercase px-2 py-0.5 animate-pulse border-none">
                 🔥 BÀI GẤP
+              </Badge>
+            )}
+            {isVip && (
+              <Badge className="bg-red-600 text-white text-[10px] font-black uppercase px-2 py-0.5 border-none inline-flex items-center gap-1">
+                <Crown className="w-3 h-3 text-amber-300 fill-amber-300" /> KHÁCH VIP
               </Badge>
             )}
           </div>

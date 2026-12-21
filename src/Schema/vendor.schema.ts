@@ -76,4 +76,66 @@ export const VendorDebtHistoryResponseSchema =
   schemas.VendorDebtHistoryResponse?.passthrough() || z.any();
 export type VendorDebtHistoryResponse = z.infer<typeof VendorDebtHistoryResponseSchema>;
 
+// ===== Phase 02: Vendor Debt Summary, Detail & Aging =====
+export type VendorDebtChangeType =
+  | "StockIn"
+  | "StockIn_Labor"
+  | "Payment"
+  | "PlateExport"
+  | "DieExport"
+  | "Cancellation"
+  | "OpeningBalance"
+  | "PriceAdjustment"
+  | "Settlement"
+  | "OtherCost";
+
+export interface VendorDebtSummaryResponse {
+  id: number;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  note: string | null;
+  vendorType: string;
+  vendorTypeName: string;
+  supplierTypeId: number | null;
+  supplierTypeName: string | null;
+  isActive: boolean;
+  currentDebt: number;
+  createdById: number;
+  createdByName: string | null;
+  createdAt: string;
+  updatedAt: string | null;
+  totalStockInAmount: number;
+  totalPaymentAmount: number;
+  totalSettlementAmount: number;
+  totalPriceAdjustment: number;
+  totalOtherCost: number;
+  openingBalance: number;
+}
+
+export interface VendorDebtDetailParams {
+  pageNumber?: number;
+  pageSize?: number;
+  fromDate?: string;
+  toDate?: string;
+  changeType?: VendorDebtChangeType | string;
+}
+
+export interface VendorDebtAgingParams {
+  asOfDate?: string;
+}
+
+export interface VendorDebtAgingResponse {
+  vendorId: number;
+  vendorCode: string;
+  vendorName: string;
+  currentDebt: number;
+  notDue: number;
+  days30: number;
+  days60: number;
+  days90: number;
+  totalOverdue: number;
+}
+
 

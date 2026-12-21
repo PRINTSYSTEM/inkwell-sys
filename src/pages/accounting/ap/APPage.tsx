@@ -4,6 +4,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import APUnifiedPage from "./APUnifiedPage";
 import APItemsPage from "./APItemsPage";
 import APDetailPage from "./APDetailPage";
+import APAgingPage from "./APAgingPage";
 
 export default function APPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -45,14 +46,19 @@ export default function APPage() {
         {/* Tabs */}
         <Tabs value={activeTab} onValueChange={handleTabChange}>
           {activeTab !== "detail" && (
-            <TabsList className="grid w-full grid-cols-2">
+            <TabsList className="grid w-full grid-cols-3">
               <TabsTrigger value="debt">Tổng hợp công nợ</TabsTrigger>
+              <TabsTrigger value="aging">Tuổi nợ NCC</TabsTrigger>
               <TabsTrigger value="items">Bảng kê chi phí</TabsTrigger>
             </TabsList>
           )}
 
           <TabsContent value="debt" className="mt-6">
             <APUnifiedPage />
+          </TabsContent>
+
+          <TabsContent value="aging" className="mt-6">
+            <APAgingPage />
           </TabsContent>
 
           <TabsContent value="items" className="mt-6">

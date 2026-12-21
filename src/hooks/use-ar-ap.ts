@@ -307,9 +307,13 @@ export const useAPSummaryReport = (params?: DebtReportApSummaryReportParams) => 
   });
 };
 
-export const useAPDetail = (params?: DebtReportApDetailParams) => {
+export const useAPDetail = (
+  params?: DebtReportApDetailParams,
+  enabled: boolean = true
+) => {
   return useQuery({
     queryKey: ["ap-detail", params],
+    enabled,
     queryFn: async () => {
       const normalizedParams = normalizeParams(
         (params ?? {}) as Record<string, unknown>

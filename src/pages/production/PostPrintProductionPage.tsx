@@ -19,6 +19,8 @@ import {
   FileText,
   AlertTriangle,
   X,
+  RotateCcw,
+  Crown,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -896,6 +898,8 @@ export default function PostPrintProductionPage() {
                         const thumbnail = formatImageUrl(rawThumbnail);
                         const fullImage = formatImageUrl(rawFullImage);
                         const isUrgent = item.isUrgent;
+                        const isReprint = Boolean((item as any).isReprint || (item.proofingOrder as any)?.isReprint);
+                        const isVip = Boolean((item as any).customerIsVip || (item.proofingOrder as any)?.hasVipCustomer);
 
                         // Material Info
                         const materialName = item.materialTypeName || (item.proofingOrder as any)?.materialType?.name || "—";
@@ -927,7 +931,11 @@ export default function PostPrintProductionPage() {
                               "transition-colors border-b border-slate-100",
                               hasAnyPausedStep
                                 ? "bg-red-50/80 hover:bg-red-100/70 border-l-4 border-l-red-500"
-                                : "hover:bg-slate-50/80"
+                                : isReprint
+                                  ? "bg-fuchsia-50/60 hover:bg-fuchsia-100/60 border-l-4 border-l-fuchsia-600"
+                                  : isVip
+                                    ? "bg-red-50/60 hover:bg-red-100/60 border-l-4 border-l-red-600"
+                                    : "hover:bg-slate-50/80"
                             )}
                           >
                             {/* Column 1: MÃ BÌNH BÀI (Clickable code & image) */}
@@ -952,7 +960,7 @@ export default function PostPrintProductionPage() {
                                   )}
                                 </div>
                                 <div className="space-y-0.5">
-                                  <div className="flex items-center gap-1">
+                                  <div className="flex items-center gap-1 flex-wrap">
                                     <button
                                       type="button"
                                       onClick={() => {
@@ -960,14 +968,27 @@ export default function PostPrintProductionPage() {
                                         setSelectedProofingOrderId(pId);
                                         setDetailModalOpen(true);
                                       }}
-                                      className="font-mono text-xs font-bold text-slate-900 hover:text-[#93631F] hover:underline cursor-pointer text-left"
+                                      className={cn(
+                                        "font-mono text-xs font-bold hover:text-[#93631F] hover:underline cursor-pointer text-left",
+                                        isVip ? "text-red-700" : "text-slate-900"
+                                      )}
                                       title="Click để xem thông tin bình bài"
                                     >
                                       {proofingCode}
                                     </button>
+                                    {isReprint && (
+                                      <Badge className="bg-fuchsia-600 text-white font-bold text-[8px] px-1 py-0 border-none inline-flex items-center gap-0.5">
+                                        <RotateCcw className="h-2 w-2" /> IN LẠI
+                                      </Badge>
+                                    )}
                                     {isUrgent && (
                                       <Badge className="bg-red-500 text-white font-bold text-[8px] px-1 py-0 animate-pulse">
                                         <Flame className="h-2 w-2 mr-0.5" /> GẤP
+                                      </Badge>
+                                    )}
+                                    {isVip && (
+                                      <Badge className="bg-red-600 text-white font-bold text-[8px] px-1 py-0 border-none inline-flex items-center gap-0.5">
+                                        <Crown className="h-2 w-2 text-amber-300 fill-amber-300" /> VIP
                                       </Badge>
                                     )}
                                   </div>

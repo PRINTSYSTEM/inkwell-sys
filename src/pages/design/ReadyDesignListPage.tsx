@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
-import { Check, ChevronsUpDown, Loader2, Package, Search, Plus, Trash2, Calendar, FileText, User, Image as ImageIcon, X, RefreshCw, ChevronLeft, ChevronRight, XCircle, Flame, Pencil } from "lucide-react";
+import { Check, ChevronsUpDown, Loader2, Package, Search, Plus, Trash2, Calendar, FileText, User, Image as ImageIcon, X, RefreshCw, ChevronLeft, ChevronRight, XCircle, Flame, Pencil, RotateCcw, Crown } from "lucide-react";
 import { toast } from "sonner";
 import { useDebounce } from "use-debounce";
 import { apiRequest, API_SUFFIX } from "@/apis";
@@ -338,10 +338,18 @@ export default function ReadyDesignListPage() {
       const bB = b.isInBinhBai ? 1 : 0;
       if (bA !== bB) return bB - bA;
 
-      // 2. isUrgent next
+      // 2. isReprint -> isUrgent -> customerIsVip
+      const rA = (a as any).isReprint ? 1 : 0;
+      const rB = (b as any).isReprint ? 1 : 0;
+      if (rA !== rB) return rB - rA;
+
       const uA = a.isUrgent ? 1 : 0;
       const uB = b.isUrgent ? 1 : 0;
-      return uB - uA; // Urgent first
+      if (uA !== uB) return uB - uA;
+
+      const vA = (a as any).customerIsVip ? 1 : 0;
+      const vB = (b as any).customerIsVip ? 1 : 0;
+      return vB - vA;
     });
   }, [designs, selectedTypeName, materialFilter, debouncedDimensions, materialOptions, binhBaiFilter]);
 
@@ -485,6 +493,7 @@ export default function ReadyDesignListPage() {
   const { mutate: resetAvailableQuantity } = useResetReadyDesignAvailableQuantity();
   const { mutate: cancelDesignFromPool } = useCancelDesignFromPool();
   const [updatingUrgentId, setUpdatingUrgentId] = useState<number | null>(null);
+  const [updatingReprintId, setUpdatingReprintId] = useState<number | null>(null);
   const [resettingId, setResettingId] = useState<number | null>(null);
   const [designToDelete, setDesignToDelete] = useState<ReadyDesignResponse | null>(null);
   const [designToCancelFromPool, setDesignToCancelFromPool] = useState<ReadyDesignResponse | null>(null);
@@ -515,6 +524,23 @@ export default function ReadyDesignListPage() {
       // Error handled by mutation hook
     } finally {
       setUpdatingUrgentId(null);
+    }
+  };
+
+  const handleToggleReprint = async (design: ReadyDesignResponse) => {
+    if (!design.id) return;
+    setUpdatingReprintId(design.id);
+    try {
+      await updateReadyDesign({
+        id: design.id,
+        data: {
+          isReprint: !Boolean((design as any).isReprint),
+        },
+      });
+    } catch (err) {
+      // Error handled by mutation hook
+    } finally {
+      setUpdatingReprintId(null);
     }
   };
 
@@ -825,15 +851,18 @@ export default function ReadyDesignListPage() {
                     const isSelected = selectedIds.includes(design.id!);
                     const isDisabled = isRowSelectionDisabled(design);
                     const isPendingUpdate = !!(design as any).isPendingOrderUpdate || !!(design as any).is_pending_order_update;
+                    const isReprint = Boolean((design as any).isReprint);
+                    const isCustomerVip = Boolean((design as any).customerIsVip);
                     return (
                       <TableRow
                         key={design.id}
                         className={cn(
                           "h-12 transition-all duration-150 relative",
                           isPendingUpdate && "bg-amber-50/70 hover:bg-amber-100/70 dark:bg-amber-950/30 dark:hover:bg-amber-900/30 text-amber-900 dark:text-amber-200 border-l-4 border-l-amber-500",
-                          !isPendingUpdate && design.isUrgent && (isSelected ? "bg-red-200/90 hover:bg-red-200 dark:bg-red-900/50 dark:hover:bg-red-900/60 text-red-950 dark:text-red-100 border-l-4 border-l-red-600 shadow-sm" : "bg-red-100/80 hover:bg-red-150/90 dark:bg-red-950/50 dark:hover:bg-red-900/40 text-red-900 dark:text-red-200 border-l-4 border-l-red-600"),
-                          !isPendingUpdate && !design.isUrgent && isSelected && "bg-primary/5 hover:bg-primary/10",
-                          !isPendingUpdate && !design.isUrgent && !isSelected && "hover:bg-muted/50",
+                          !isPendingUpdate && isReprint && "bg-fuchsia-50/85 hover:bg-fuchsia-100/80 dark:bg-fuchsia-950/35 dark:hover:bg-fuchsia-900/35 text-fuchsia-950 dark:text-fuchsia-100 border-l-4 border-l-fuchsia-600",
+                          !isPendingUpdate && !isReprint && (design.isUrgent || isCustomerVip) && (isSelected ? "bg-red-200/90 hover:bg-red-200 dark:bg-red-900/50 dark:hover:bg-red-900/60 text-red-950 dark:text-red-100 border-l-4 border-l-red-600 shadow-sm" : "bg-red-100/80 hover:bg-red-150/90 dark:bg-red-950/50 dark:hover:bg-red-900/40 text-red-900 dark:text-red-200 border-l-4 border-l-red-600"),
+                          !isPendingUpdate && !isReprint && !design.isUrgent && !isCustomerVip && isSelected && "bg-primary/5 hover:bg-primary/10",
+                          !isPendingUpdate && !isReprint && !design.isUrgent && !isCustomerVip && !isSelected && "hover:bg-muted/50",
                           isDisabled && "opacity-45"
                         )}
                       >
@@ -853,7 +882,7 @@ export default function ReadyDesignListPage() {
                             />
                           </div>
                         </TableCell>
-                        <TableCell className="py-2 font-mono font-semibold text-sm w-[95px] break-words">
+                        <TableCell className={cn("py-2 font-mono font-semibold text-sm w-[95px] break-words", isCustomerVip && "text-red-700 dark:text-red-400 font-bold")}>
                           {design.designCode}
                         </TableCell>
                         <TableCell className="py-2 text-sm font-semibold break-words min-w-[220px]" title={design.designName || ""}>
@@ -865,8 +894,16 @@ export default function ReadyDesignListPage() {
                         >
                           {design.designerName || "—"}
                         </TableCell>
-                        <TableCell className="py-2 text-sm font-medium break-words min-w-[180px]">
-                          {design.customerName}
+                        <TableCell className={cn("py-2 text-sm font-medium break-words min-w-[180px]", isCustomerVip && "text-red-700 dark:text-red-300 font-bold")}>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span>{design.customerName}</span>
+                            {isCustomerVip && (
+                              <Badge className="bg-red-600 hover:bg-red-600 text-white text-[10px] px-1.5 py-0 h-4 gap-0.5 font-bold shrink-0">
+                                <Crown className="h-2.5 w-2.5 text-amber-300 fill-amber-300" />
+                                VIP
+                              </Badge>
+                            )}
+                          </div>
                         </TableCell>
                         <TableCell className="py-2 text-sm font-medium text-right whitespace-nowrap font-mono w-[70px]">
                           {(() => {
@@ -895,6 +932,12 @@ export default function ReadyDesignListPage() {
                                 "N/A"
                               }
                             />
+                            {isReprint && (
+                              <Badge className="bg-fuchsia-600 hover:bg-fuchsia-700 text-white font-bold text-[10px] px-1.5 py-0.5 whitespace-nowrap shadow-sm gap-0.5">
+                                <RotateCcw className="h-2.5 w-2.5" />
+                                Đơn in lại
+                              </Badge>
+                            )}
                             {design.isUrgent && (
                               <Badge className="bg-red-600 hover:bg-red-700 text-white font-bold text-[10px] animate-pulse px-1.5 py-0.5 whitespace-nowrap shadow-sm">
                                 Giao gấp
@@ -1023,6 +1066,25 @@ export default function ReadyDesignListPage() {
                         </TableCell>
                         <TableCell className="py-2 text-center px-1 w-[80px]" onClick={(e) => e.stopPropagation()}>
                           <div className="grid grid-cols-2 gap-0.5 place-items-center w-fit mx-auto">
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              disabled={updatingReprintId === design.id}
+                              className={cn(
+                                "h-7 w-7 rounded-lg transition-all",
+                                isReprint
+                                  ? "text-fuchsia-700 bg-fuchsia-100/90 hover:bg-fuchsia-200 dark:bg-fuchsia-950/60 dark:text-fuchsia-300"
+                                  : "text-muted-foreground hover:bg-fuchsia-50 hover:text-fuchsia-700 dark:hover:bg-fuchsia-950/30 dark:hover:text-fuchsia-300"
+                              )}
+                              onClick={() => handleToggleReprint(design)}
+                              title={isReprint ? "Tắt nhãn Đơn in lại" : "Đánh dấu Đơn in lại"}
+                            >
+                              {updatingReprintId === design.id ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <RotateCcw className={cn("h-3.5 w-3.5", isReprint ? "text-fuchsia-700" : "")} />
+                              )}
+                            </Button>
                             <Button
                               variant="ghost"
                               size="icon"

@@ -13,9 +13,10 @@ import {
   AlertTriangle,
   RefreshCw,
   Loader2,
+  Crown,
 } from "lucide-react";
 import { toast } from "sonner";
-import { useCustomers, useExportDebtComparison, useDeleteCustomer, useRecalculateAllCustomerDebts } from "@/hooks/use-customer";
+import { useCustomers, useExportDebtComparison, useDeleteCustomer, useRecalculateAllCustomerDebts, useToggleCustomerVip } from "@/hooks/use-customer";
 import { Badge } from "@/components/ui/badge";
 import {
   Table,
@@ -67,6 +68,8 @@ export default function Customers() {
   const [debouncedSearch] = useDebounce(searchTerm, 300);
   const [sortColumn, setSortColumn] = useState("");
   const [sortOrder, setSortOrder] = useState<SortOrder>("asc");
+  const [vipFilterOnly, setVipFilterOnly] = useState(false);
+  const [togglingVipId, setTogglingVipId] = useState<number | null>(null);
 
   const resetPage = () => setCurrentPage(1);
 
@@ -83,10 +86,11 @@ export default function Customers() {
     pageNumber: currentPage,
     pageSize: itemsPerPage,
     search: debouncedSearch || "",
+    ...(vipFilterOnly ? { isVip: true } : {}),
     ...(sortColumn.trim()
       ? { sortColumn: sortColumn.trim(), sortOrder: sortOrder }
       : {}),
-  });
+  } as any);
   const [exportingId, setExportingId] = useState<number | null>(null);
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
   const [customerToDelete, setCustomerToDelete] = useState<CustomerResponse | null>(null);
@@ -98,6 +102,20 @@ export default function Customers() {
 
   const { mutateAsync: deleteCustomer, isPending: deleting } = useDeleteCustomer();
   const recalculateAllDebtsMutation = useRecalculateAllCustomerDebts();
+  const toggleVipMutation = useToggleCustomerVip();
+
+  const handleToggleVip = async (customer: CustomerResponse) => {
+    if (!customer.id) return;
+    setTogglingVipId(customer.id);
+    try {
+      await toggleVipMutation.mutateAsync({
+        customerId: customer.id,
+        isVip: !Boolean((customer as any).isVip),
+      });
+    } finally {
+      setTogglingVipId(null);
+    }
+  };
 
   const handleRecalculateAllDebts = async () => {
     try {
@@ -349,6 +367,27 @@ export default function Customers() {
                   onChange={(e) => handleSearchChange(e.target.value)}
                 />
               </div>
+              <Button
+                type="button"
+                variant={vipFilterOnly ? "destructive" : "outline"}
+                size="sm"
+                className={`h-9 shrink-0 gap-1.5 text-xs font-semibold ${
+                  vipFilterOnly
+                    ? "bg-red-600 hover:bg-red-700 text-white"
+                    : "border-red-200 text-red-700 hover:bg-red-50"
+                }`}
+                onClick={() => {
+                  setVipFilterOnly((prev) => !prev);
+                  setCurrentPage(1);
+                }}
+              >
+                <Crown
+                  className={`h-3.5 w-3.5 ${
+                    vipFilterOnly ? "text-amber-300 fill-amber-300" : "text-red-500"
+                  }`}
+                />
+                Chỉ Khách VIP
+              </Button>
               <div className="w-full lg:w-[420px] min-w-0">
                 <SortControls
                   sortColumn={sortColumn}
@@ -427,21 +466,32 @@ export default function Customers() {
                       </TableRow>
                     ) : (
                       customers.map((customer) => {
+                        const isVip = Boolean((customer as any).isVip);
                         return (
                           <TableRow
                             key={customer.id}
-                            className="hover:bg-muted/50 cursor-pointer h-12"
+                            className={`cursor-pointer h-12 ${
+                              isVip
+                                ? "bg-red-50/70 hover:bg-red-100/70 dark:bg-red-950/20 dark:hover:bg-red-900/20 shadow-[inset_4px_0_0_0_#dc2626]"
+                                : "hover:bg-muted/50"
+                            }`}
                             onClick={() => handleViewCustomer(customer.id)}
                           >
                             <TableCell className="py-2">
                               <div className="flex items-center gap-1.5">
-                                <Building2 className="h-4 w-4 text-primary shrink-0" />
-                                <span className="font-mono text-sm md:text-base font-semibold">
+                                <Building2 className={`h-4 w-4 shrink-0 ${isVip ? "text-red-600" : "text-primary"}`} />
+                                <span className={`font-mono text-sm md:text-base font-semibold ${isVip ? "text-red-700 dark:text-red-400 font-bold" : ""}`}>
                                   {customer.code ?? ""}
                                 </span>
+                                {isVip && (
+                                  <Badge className="bg-red-600 hover:bg-red-600 text-white text-[10px] px-1.5 py-0 h-5 gap-0.5 font-bold shrink-0">
+                                    <Crown className="h-2.5 w-2.5 text-amber-300 fill-amber-300" />
+                                    VIP
+                                  </Badge>
+                                )}
                               </div>
                             </TableCell>
-                            <TableCell className="py-2 text-sm md:text-base font-semibold text-foreground">
+                            <TableCell className={`py-2 text-sm md:text-base font-semibold ${isVip ? "text-red-700 dark:text-red-300 font-bold" : "text-foreground"}`}>
                               {customer.name ?? ""}
                             </TableCell>
                             <TableCell className="py-2 text-sm md:text-base font-medium">
@@ -482,15 +532,39 @@ export default function Customers() {
                               className="text-right py-2"
                               onClick={(e) => e.stopPropagation()}
                             >
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                className="h-8 w-8 p-0 text-destructive hover:text-destructive hover:bg-destructive/10"
-                                onClick={() => handleDeleteCustomer(customer)}
-                                disabled={deleting}
-                              >
-                                <Trash2 className="h-4 w-4" />
-                              </Button>
+                              <div className="flex items-center justify-end gap-1">
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  className={`h-8 w-8 p-0 ${
+                                    isVip
+                                      ? "text-red-600 bg-red-100 hover:bg-red-200 dark:bg-red-950/60"
+                                      : "text-muted-foreground hover:text-red-600 hover:bg-red-50"
+                                  }`}
+                                  onClick={() => handleToggleVip(customer)}
+                                  disabled={togglingVipId === customer.id}
+                                  title={isVip ? "Bỏ đánh dấu Khách VIP" : "Đánh dấu Khách VIP"}
+                                >
+                                  {togglingVipId === customer.id ? (
+                                    <Loader2 className="h-4 w-4 animate-spin" />
+                                  ) : (
+                                    <Crown
+                                      className={`h-4 w-4 ${
+                                        isVip ? "fill-amber-400 text-red-600" : ""
+                                      }`}
+                                    />
+                                  )}
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  className="h-8 w-8 p-0 text-destructive hover:text-destructive hover:bg-destructive/10"
+                                  onClick={() => handleDeleteCustomer(customer)}
+                                  disabled={deleting}
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </Button>
+                              </div>
                             </TableCell>
                           </TableRow>
                         );

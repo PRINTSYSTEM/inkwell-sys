@@ -25,6 +25,7 @@ import { vendorTypeLabels, getVendorTypeLabel } from "@/lib/status-utils";
 import { SortControls, type SortOrder } from "@/components/ui/sort-controls";
 import { cn } from "@/lib/utils";
 import { TableSkeleton } from "@/components/ui/skeleton-components";
+import { CreateVendorDialog } from "@/components/vendors";
 
 export default function VendorListPage() {
   const navigate = useNavigate();
@@ -35,6 +36,7 @@ export default function VendorListPage() {
   const [isActiveFilter, setIsActiveFilter] = useState<string>("all");
   const [sortColumn, setSortColumn] = useState<string>("");
   const [sortOrder, setSortOrder] = useState<SortOrder>("asc");
+  const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
   const itemsPerPage = 10;
   const debounceTimeout = useRef<NodeJS.Timeout | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -138,7 +140,7 @@ export default function VendorListPage() {
             Danh sách và thông tin liên hệ nhà cung cấp
           </p>
         </div>
-        <Button onClick={() => navigate("/vendors/create")} size="sm" className="gap-2">
+        <Button onClick={() => setIsCreateDialogOpen(true)} size="sm" className="gap-2">
           <Plus className="h-4 w-4" />
           Thêm nhà cung cấp
         </Button>
@@ -460,6 +462,11 @@ export default function VendorListPage() {
           </div>
         </CardContent>
       </Card>
+
+      <CreateVendorDialog
+        open={isCreateDialogOpen}
+        onOpenChange={setIsCreateDialogOpen}
+      />
     </div>
   );
 }

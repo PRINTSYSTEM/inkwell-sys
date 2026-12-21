@@ -45,7 +45,10 @@ import {
   useCapacityWeeklyHeatmap,
   useCapacityReallocationSuggestions,
   useSimulateCapacityReallocation,
+  useWorkerCapacityDaily,
+  useSaveWorkerConfig,
 } from "@/hooks/use-capacity";
+import { toast } from "sonner";
 import type {
   CapacityStageSummaryResponse,
   CapacityReallocationCandidate,
@@ -70,6 +73,16 @@ export default function ProductionCapacityPage() {
   const { data: heatmapData, isLoading: isLoadingHeatmap, refetch: refetchHeatmap } = useCapacityWeeklyHeatmap({ startDate: selectedDate });
   const { data: suggestionsData, isLoading: isLoadingSuggestions, refetch: refetchSuggestions } = useCapacityReallocationSuggestions(selectedStageId, selectedDate);
   const simulateMutation = useSimulateCapacityReallocation();
+  const { data: workerDailyData } = useWorkerCapacityDaily(selectedDate);
+  const saveWorkerConfigMutation = useSaveWorkerConfig();
+
+  const workerCountByStageId = useMemo(() => {
+    const map = new Map<number, number>();
+    (workerDailyData || []).forEach((item) => {
+      map.set(item.stageId, item.availableWorkerCount);
+    });
+    return map;
+  }, [workerDailyData]);
 
   const kpis = kpiData || {
     totalOrders: 0,
@@ -303,6 +316,7 @@ export default function ProductionCapacityPage() {
                 <TableHeader className="bg-muted/40">
                   <TableRow>
                     <TableHead className="font-bold">Khâu</TableHead>
+                    <TableHead className="font-bold text-center">Số CN</TableHead>
                     <TableHead className="font-bold text-center">Số lệnh</TableHead>
                     <TableHead className="font-bold text-right">Nhu cầu (giờ)</TableHead>
                     <TableHead className="font-bold text-right">Công suất (giờ)</TableHead>
@@ -316,6 +330,7 @@ export default function ProductionCapacityPage() {
                     const isSelected = stage.stageId === selectedStageId;
                     const isOver = stage.isOverloaded || stage.utilizationPercent > 100;
                     const isNear = stage.utilizationPercent >= 80 && stage.utilizationPercent <= 100;
+                    const currentWorkerCount = workerCountByStageId.get(stage.stageId);
 
                     return (
                       <TableRow
@@ -327,6 +342,36 @@ export default function ProductionCapacityPage() {
                         onClick={() => setSelectedStageId(stage.stageId)}
                       >
                         <TableCell className="font-bold text-foreground">{stage.stageName}</TableCell>
+                        <TableCell className="text-center font-medium" onClick={(e) => e.stopPropagation()}>
+                          <Input
+                            key={`${stage.stageId}-${selectedDate}-${currentWorkerCount ?? ""}`}
+                            type="number"
+                            min={0}
+                            defaultValue={currentWorkerCount ?? ""}
+                            placeholder="0"
+                            className="w-14 h-7 text-center text-xs font-bold bg-white"
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                (e.currentTarget as HTMLInputElement).blur();
+                              }
+                            }}
+                            onBlur={async (e) => {
+                              const val = parseInt(e.target.value, 10);
+                              if (!isNaN(val) && val >= 0 && val !== currentWorkerCount) {
+                                try {
+                                  await saveWorkerConfigMutation.mutate({
+                                    stageId: stage.stageId,
+                                    workDate: selectedDate,
+                                    availableWorkerCount: val,
+                                  });
+                                  toast.success(`Đã cập nhật số CN khâu ${stage.stageName} (${selectedDate})`);
+                                } catch {
+                                  toast.error("Cập nhật số công nhân thất bại");
+                                }
+                              }
+                            }}
+                          />
+                        </TableCell>
                         <TableCell className="text-center font-medium">{stage.orderCount ?? 0}</TableCell>
                         <TableCell className="text-right font-mono font-bold">{(stage.demandHours ?? 0).toFixed(1)}</TableCell>
                         <TableCell className="text-right font-mono text-muted-foreground">{(stage.capacityHours ?? 0).toFixed(1)}</TableCell>
@@ -610,7 +655,7 @@ export default function ProductionCapacityPage() {
                       size="sm"
                       className="flex-1 text-xs font-bold gap-1"
                       onClick={handleSimulate}
-                      disabled={simulateMutation.loading || selectedCandidates.length === 0}
+                      disabled={simulateMutation.isPending || selectedCandidates.length === 0}
                     >
                       <Play className="w-3.5 h-3.5" />
                       Mô phỏng
@@ -620,7 +665,7 @@ export default function ProductionCapacityPage() {
                       size="sm"
                       className="flex-1 text-xs font-bold gap-1 bg-purple-700 hover:bg-purple-800 text-white"
                       onClick={handleSimulate}
-                      disabled={simulateMutation.loading || selectedCandidates.length === 0}
+                      disabled={simulateMutation.isPending || selectedCandidates.length === 0}
                     >
                       <Sparkles className="w-3.5 h-3.5" />
                       Tạo đề xuất điều chỉnh

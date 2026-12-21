@@ -389,6 +389,18 @@ export const MENU_ITEMS: MenuItem[] = [
         ],
       },
       {
+        id: "vendor-payments",
+        title: "Phiếu chi NCC",
+        icon: Banknote,
+        path: ROUTE_PATHS.ACCOUNTING.VENDOR_PAYMENTS,
+        allowedRoles: [
+          ROLE.ADMIN,
+          ROLE.MANAGER,
+          ROLE.ACCOUNTING,
+          ROLE.ACCOUNTING_LEAD,
+        ],
+      },
+      {
         id: "accounting-cost-pricing",
         title: "Chi phí NCC",
         icon: Calculator,

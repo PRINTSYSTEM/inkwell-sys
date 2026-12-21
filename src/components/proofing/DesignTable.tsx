@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { type DesignItem, checkIsDecalSet } from "@/types/proofing";
 import { Badge } from "@/components/ui/badge";
@@ -12,10 +12,11 @@ import {
 } from "@/components/ui/table";
 import { CursorTooltip } from "@/components/ui/cursor-tooltip";
 import { cn } from "@/lib/utils";
-import { Search, FileText, Copy, Loader2 } from "lucide-react";
+import { Search, FileText, Copy, Loader2, RotateCcw, Crown } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/hooks/use-auth";
 import { useUpdateAvailableQuantity } from "@/hooks/use-proofing-order";
+import { useToggleCustomerVip } from "@/hooks/use-customer";
 import { ROLE } from "@/constants";
 import {
   processClassificationLabels,
@@ -60,6 +61,30 @@ export function DesignTable({
   const navigate = useNavigate();
   const { user } = useAuth();
   const updateAvailableQuantityMutation = useUpdateAvailableQuantity();
+  const toggleVipMutation = useToggleCustomerVip();
+  const [togglingVipDesignKey, setTogglingVipDesignKey] = useState<number | null>(null);
+
+  const handleToggleVip = async (design: DesignItem, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const isCurrentlyVip = Boolean(design.customerIsVip);
+    const designId = design.designId || (design.id > 0 ? design.id : undefined);
+    if (!design.customerId && !designId) {
+      toast.error("Không tìm thấy thông tin khách hàng của thiết kế này");
+      return;
+    }
+    setTogglingVipDesignKey(design.id);
+    try {
+      await toggleVipMutation.mutateAsync({
+        customerId: design.customerId,
+        designId,
+        isVip: !isCurrentlyVip,
+      });
+    } catch {
+      // Handled in mutation onError
+    } finally {
+      setTogglingVipDesignKey(null);
+    }
+  };
 
   const [editingDesignId, setEditingDesignId] = useState<number | null>(null);
   const [editValue, setEditValue] = useState<string>("");
@@ -134,27 +159,8 @@ export function DesignTable({
     );
   };
 
-  const sortedDesigns = useMemo(() => {
-    return [...designs].sort((a, b) => {
-      const aUrgent = Boolean(
-        (a as any).urgent ||
-        (a as any).isUrgent ||
-        (a as any).rush ||
-        (a as any).isRushDelivery ||
-        (a as any).urgentDelivery,
-      );
-      const bUrgent = Boolean(
-        (b as any).urgent ||
-        (b as any).isUrgent ||
-        (b as any).rush ||
-        (b as any).isRushDelivery ||
-        (b as any).urgentDelivery,
-      );
-      if (aUrgent && !bUrgent) return -1;
-      if (!aUrgent && bUrgent) return 1;
-      return 0;
-    });
-  }, [designs]);
+  // Preserve exact BE sort order (IsUrgent DESC -> Design.CreatedAt DESC -> DesignId DESC)
+  const sortedDesigns = designs;
 
   return (
     <>
@@ -194,6 +200,8 @@ export function DesignTable({
                 (design as any).isRushDelivery ||
                 (design as any).urgentDelivery,
               );
+              const isReprint = Boolean(design.isReprint || (design as any).isReprint);
+              const isCustomerVip = Boolean(design.customerIsVip || (design as any).customerIsVip);
               const deliveryInfo =
                 (design as any).deliveryPerson ||
                 (design as any).deliveryNote ||
@@ -411,9 +419,13 @@ export function DesignTable({
                     isSelectionEnabled && "cursor-pointer",
                     isSelected
                       ? "bg-green-100/90 hover:bg-green-200/80 dark:bg-green-900/40 dark:hover:bg-green-900/60 shadow-[inset_4px_0_0_0_#22c55e]"
-                      : isUrgent
-                        ? "bg-red-50/70 hover:bg-red-100/70 dark:bg-red-950/20 dark:hover:bg-red-900/20 text-red-700 dark:text-red-300 shadow-[inset_4px_0_0_0_#ef4444]"
-                        : isSelectionEnabled && selectable && "hover:bg-muted/50",
+                      : isReprint
+                        ? "bg-orange-50/90 hover:bg-orange-100/80 dark:bg-orange-950/30 dark:hover:bg-orange-900/30 text-orange-950 dark:text-orange-100 shadow-[inset_4px_0_0_0_#ea580c]"
+                        : isCustomerVip
+                          ? "bg-red-50/85 hover:bg-red-100/85 dark:bg-red-950/30 dark:hover:bg-red-900/30 text-red-800 dark:text-red-200 shadow-[inset_4px_0_0_0_#dc2626]"
+                          : isUrgent
+                            ? "bg-red-50/70 hover:bg-red-100/70 dark:bg-red-950/20 dark:hover:bg-red-900/20 text-red-700 dark:text-red-300 shadow-[inset_4px_0_0_0_#ef4444]"
+                            : isSelectionEnabled && selectable && "hover:bg-muted/50",
                     isSelectionEnabled && !selectable &&
                     !isSelected &&
                     "opacity-50 cursor-not-allowed",
@@ -489,17 +501,43 @@ export function DesignTable({
                     </div>
                   </TableCell>
                   <TableCell className="py-1 font-mono text-sm font-semibold whitespace-nowrap w-36 min-w-[130px]">
-                    <div className="flex items-center gap-1.5 whitespace-nowrap">
-                      <span className="whitespace-nowrap">{highlightText(design.code, searchTerm)}</span>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-6 w-6 text-muted-foreground hover:text-foreground shrink-0"
-                        onClick={(e) => handleCopy(design.code, e)}
-                        title="Sao chép mã hàng"
-                      >
-                        <Copy className="h-3.5 w-3.5" />
-                      </Button>
+                    <div className="flex flex-col gap-0.5">
+                      <div className="flex items-center gap-1.5 whitespace-nowrap">
+                        <span
+                          className={cn(
+                            "whitespace-nowrap",
+                            isCustomerVip && "text-red-700 dark:text-red-400 font-bold",
+                            isReprint && !isCustomerVip && "text-orange-800 dark:text-orange-300 font-bold",
+                          )}
+                        >
+                          {highlightText(design.code, searchTerm)}
+                        </span>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-6 w-6 text-muted-foreground hover:text-foreground shrink-0"
+                          onClick={(e) => handleCopy(design.code, e)}
+                          title="Sao chép mã hàng"
+                        >
+                          <Copy className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
+                      {(isReprint || isCustomerVip) && (
+                        <div className="flex items-center gap-1 flex-wrap">
+                          {isReprint && (
+                            <Badge className="bg-orange-600 hover:bg-orange-600 text-white text-[10px] px-1.5 py-0 h-4 gap-0.5 font-bold">
+                              <RotateCcw className="h-2.5 w-2.5" />
+                              IN LẠI
+                            </Badge>
+                          )}
+                          {isCustomerVip && (
+                            <Badge className="bg-red-600 hover:bg-red-600 text-white text-[10px] px-1.5 py-0 h-4 gap-0.5 font-bold">
+                              <Crown className="h-2.5 w-2.5 text-amber-300 fill-amber-300" />
+                              VIP
+                            </Badge>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </TableCell>
                   <TableCell className="py-1 text-center whitespace-nowrap w-32 min-w-[110px]">
@@ -728,6 +766,12 @@ export function DesignTable({
                     {!isConfiguring && (
                       <TableCell className="py-1 text-sm whitespace-nowrap w-24 min-w-[80px]">
                         <div className="flex flex-col gap-1 whitespace-nowrap">
+                          {isReprint && (
+                            <span className="inline-flex items-center gap-1 font-extrabold text-orange-700 dark:text-orange-400 text-xs whitespace-nowrap">
+                              <RotateCcw className="h-3 w-3" />
+                              In lại
+                            </span>
+                          )}
                           {isUrgent && (
                             <span className="font-extrabold text-red-600 dark:text-red-500 text-sm whitespace-nowrap">
                               Gấp
@@ -738,32 +782,30 @@ export function DesignTable({
                               {deliveryInfo}
                             </div>
                           ) : (
-                            !isUrgent && <span className="text-muted-foreground text-xs">—</span>
+                            !isUrgent && !isReprint && <span className="text-muted-foreground text-xs">—</span>
                           )}
                         </div>
                       </TableCell>
                     )}
                     <TableCell className="py-1 text-[11px] text-muted-foreground whitespace-nowrap w-36 min-w-[120px]">
-                      {design.createdAt ? (
-                        (() => {
-                          const date = new Date(design.createdAt);
-                          if (isNaN(date.getTime())) return "—";
-                          const day = String(date.getDate()).padStart(2, "0");
-                          const month = String(date.getMonth() + 1).padStart(2, "0");
-                          const year = date.getFullYear();
-                          const hours = String(date.getHours()).padStart(2, "0");
-                          const minutes = String(date.getMinutes()).padStart(2, "0");
-                          const seconds = String(date.getSeconds()).padStart(2, "0");
-                          return (
-                            <div className="flex flex-col text-left">
-                              <span>{day}/{month}/{year}</span>
-                              <span className="text-muted-foreground/80">{hours}:{minutes}:{seconds}</span>
-                            </div>
-                          );
-                        })()
-                      ) : (
-                        "—"
-                      )}
+                      {(() => {
+                        const displayCreatedAt = design.designCreatedAt || design.createdAt;
+                        if (!displayCreatedAt) return "—";
+                        const date = new Date(displayCreatedAt);
+                        if (isNaN(date.getTime())) return "—";
+                        const day = String(date.getDate()).padStart(2, "0");
+                        const month = String(date.getMonth() + 1).padStart(2, "0");
+                        const year = date.getFullYear();
+                        const hours = String(date.getHours()).padStart(2, "0");
+                        const minutes = String(date.getMinutes()).padStart(2, "0");
+                        const seconds = String(date.getSeconds()).padStart(2, "0");
+                        return (
+                          <div className="flex flex-col text-left">
+                            <span>{day}/{month}/{year}</span>
+                            <span className="text-muted-foreground/80">{hours}:{minutes}:{seconds}</span>
+                          </div>
+                        );
+                      })()}
                     </TableCell>
                     <TableCell
                       className={cn(
@@ -774,6 +816,34 @@ export function DesignTable({
                       )}
                     >
                       <div className="flex items-center justify-end gap-2">
+                        <Button
+                          variant={isCustomerVip ? "default" : "outline"}
+                          size="icon"
+                          disabled={togglingVipDesignKey === design.id}
+                          className={cn(
+                            "h-8 w-8 shrink-0",
+                            isCustomerVip
+                              ? "bg-red-600 hover:bg-red-700 text-white border-red-600"
+                              : "border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700"
+                          )}
+                          onClick={(e) => handleToggleVip(design, e)}
+                          title={
+                            isCustomerVip
+                              ? "Bỏ đánh dấu Khách hàng VIP"
+                              : "Đánh dấu khách hàng của thiết kế này là VIP"
+                          }
+                        >
+                          {togglingVipDesignKey === design.id ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Crown
+                              className={cn(
+                                "h-3.5 w-3.5",
+                                isCustomerVip && "text-amber-300 fill-amber-300"
+                              )}
+                            />
+                          )}
+                        </Button>
                         {onReject && (
                           <Button
                             variant="outline"

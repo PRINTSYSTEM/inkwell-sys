@@ -123,6 +123,7 @@ export const ROUTE_PATHS = {
     AP: "/accounting/ap" as const,
     AP_BY_PURCHASE_INVOICE: "/accounting/ap/by-purchase-invoice" as const,
     AP_OVERDUE: "/accounting/ap/overdue" as const,
+    VENDOR_PAYMENTS: "/accounting/vendor-payments" as const,
     COLLECTION_SCHEDULE: "/accounting/collection-schedule" as const,
     // Debt Notifications & Reconciliations
     DEBT_NOTIFICATIONS: "/accounting/debt-notifications" as const,

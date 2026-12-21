@@ -4,7 +4,7 @@ import { Helmet } from "react-helmet-async";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
-import { useCustomer, useRecalculateCustomerDebt } from "@/hooks/use-customer";
+import { useCustomer, useRecalculateCustomerDebt, useToggleCustomerVip } from "@/hooks/use-customer";
 import { useAuth } from "@/hooks";
 import { ROLE } from "@/constants";
 import { toast } from "sonner";
@@ -52,6 +52,15 @@ export default function CustomerDetail() {
   } = useCustomer(customerId, !!customerId);
 
   const recalculateDebtMutation = useRecalculateCustomerDebt();
+  const toggleVipMutation = useToggleCustomerVip();
+
+  const handleToggleVip = () => {
+    if (!customerId || !customer) return;
+    toggleVipMutation.mutate({
+      customerId,
+      isVip: !Boolean((customer as any).isVip),
+    });
+  };
   const isAdminOrLead = userRole === ROLE.ADMIN || userRole === ROLE.ACCOUNTING_LEAD;
 
   const handleRecalculateDebt = async () => {
@@ -132,6 +141,8 @@ export default function CustomerDetail() {
           onRecalculateDebt={isAdminOrLead ? handleRecalculateDebt : undefined}
           isRecalculatingDebt={recalculateDebtMutation.isPending}
           canViewFinancialInfo={canViewFinancialInfo}
+          onToggleVip={handleToggleVip}
+          isTogglingVip={toggleVipMutation.isPending}
         />
 
         {/* Body */}
