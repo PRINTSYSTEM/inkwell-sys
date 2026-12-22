@@ -159,7 +159,8 @@ export function DesignTable({
     );
   };
 
-  // Preserve exact BE sort order (IsUrgent DESC -> Design.CreatedAt DESC -> DesignId DESC)
+  // Preserve exact BE sort order (IsReprint DESC -> IsUrgent DESC -> Customer.IsVip DESC
+  // -> kích thước tăng dần (ShortSide, LongSide, MidSide) -> DesignId DESC)
   const sortedDesigns = designs;
 
   return (

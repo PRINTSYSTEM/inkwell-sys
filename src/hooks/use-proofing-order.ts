@@ -325,7 +325,8 @@ export const useAvailableOrderDetailsForProofing = (
         }
       }
 
-      // API returns OrderDetailResponsePaginate (already sorted by BE: IsUrgent DESC -> Design.CreatedAt DESC -> DesignId DESC)
+      // API returns OrderDetailResponsePaginate (already sorted by BE:
+      // IsReprint DESC -> IsUrgent DESC -> Customer.IsVip DESC -> kích thước tăng dần -> DesignId DESC)
       const res = await apiRequest.get<OrderDetailResponsePaginate>(
         API_SUFFIX.PROOFING_AVAILABLE_ORDER_DETAILS,
         { params: apiParams },
@@ -560,23 +561,9 @@ export const useAvailableOrderDetailsForProofing = (
       }
       const hadClientMetalineDrop = designs.length !== beforeMetalineFilterCount;
 
-      // Defensive sort matching BE contract (IsReprint DESC -> IsUrgent DESC -> Customer.IsVip DESC -> Design.CreatedAt DESC -> DesignId DESC)
-      designs.sort((a, b) => {
-        if (a.isReprint && !b.isReprint) return -1;
-        if (!a.isReprint && b.isReprint) return 1;
-        if (a.isUrgent && !b.isUrgent) return -1;
-        if (!a.isUrgent && b.isUrgent) return 1;
-        if (a.customerIsVip && !b.customerIsVip) return -1;
-        if (!a.customerIsVip && b.customerIsVip) return 1;
-        const aRaw = a.designCreatedAt || a.createdAt;
-        const bRaw = b.designCreatedAt || b.createdAt;
-        const aTime = aRaw ? new Date(aRaw).getTime() : 0;
-        const bTime = bRaw ? new Date(bRaw).getTime() : 0;
-        const timeDiff =
-          (Number.isNaN(bTime) ? 0 : bTime) - (Number.isNaN(aTime) ? 0 : aTime);
-        if (timeDiff !== 0) return timeDiff;
-        return (b.designId ?? 0) - (a.designId ?? 0);
-      });
+      // Preserve exact BE sort order (IsReprint DESC -> IsUrgent DESC -> Customer.IsVip DESC
+      // -> kích thước tăng dần (ShortSide, LongSide, MidSide) -> DesignId DESC).
+      // Không sort lại ở FE vì thứ tự phải nhất quán với phân trang phía server.
 
       // Server pagination metadata from BE (already filtered by designTypeId + isMetaline and sorted by BE)
       const requestedPage = res.data.page ?? params?.pageNumber ?? 1;
