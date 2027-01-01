@@ -188,18 +188,16 @@ export default function AllDesignsPage() {
             </span>
           </div>
 
-          {!work.history && (
-          <div className="flex flex-col items-center justify-center min-w-[64px] h-8 px-2 border rounded bg-red-50/20 border-red-200/40 dark:bg-red-950/10 dark:border-red-900/30">
+          <button type="button" aria-pressed={work.status === "returned"} onClick={() => work.setStatus(work.status === "returned" ? "all" : "returned")} className="flex flex-col items-center justify-center min-w-[64px] h-8 px-2 border rounded bg-red-50/20 border-red-200/40 dark:bg-red-950/10 dark:border-red-900/30">
             <span className="text-[8px] font-bold text-red-500 uppercase tracking-wider leading-none whitespace-nowrap">
               Bị trả về
             </span>
             <span className="text-xs font-black text-red-600 dark:text-red-400 mt-0.5 leading-none">
               {totalReturnedCount}
             </span>
-          </div>
+          </button>
 
-          )}
-          {work.history && <>
+
           <div className="h-6 w-[1px] bg-slate-200 dark:bg-slate-800 shrink-0 mx-0.5" />
 
           {/* Stat 3: Total Confirmed */}
@@ -232,7 +230,6 @@ export default function AllDesignsPage() {
               </div>
             );
           })}
-          </>}
         </div>
 
         {canCreateDesign && (
@@ -246,7 +243,7 @@ export default function AllDesignsPage() {
         )}
       </div>
 
-      {work.controls}
+      {work.notice}
       {/* Filters */}
       <Card className="p-3 mb-3 shrink-0">
         <CardContent className="p-0">
@@ -272,7 +269,7 @@ export default function AllDesignsPage() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">Tất cả trạng thái</SelectItem>
-                {Object.entries(designStatusLabels).filter(([key]) => key in designStatusConfig && work.accepts(key)).map(([key, label]) => (
+                {Object.entries(designStatusLabels).filter(([key]) => key in designStatusConfig).map(([key, label]) => (
                   <SelectItem key={key} value={key}>
                     {label}
                   </SelectItem>
@@ -295,6 +292,8 @@ export default function AllDesignsPage() {
               </SelectContent>
             </Select>
 
+            {work.datePicker}
+            {work.calendar}
             {/* Sort (server-side) */}
             <div className="shrink-0">
               <SortControls
@@ -412,7 +411,7 @@ export default function AllDesignsPage() {
                             {design.code}
                           </Badge>
                         ) : (
-                          design.code || `DES-${design.id}`
+                          <span>{design.code || `DES-${design.id}`}</span>
                         )}
                       </TableCell>
                       <TableCell className="py-3 min-w-[125px] whitespace-nowrap">
