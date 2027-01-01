@@ -68,6 +68,26 @@ async function main() {
     id, designType: { name: "Túi" }, materialType: { name: "Giấy", code: "METALIZE" },
   }}));
   assert.equal((await run(hooks.useAvailableOrderDetailsForProofing({}))).designs[0].designTypeId, 999002);
+  // The first delivery is complete, but only half of this order has been proofed.
+  fixture(4, id => ({
+    id, designId: id, readyDesignId: id, status: "completed", orderDetailStatus: "completed",
+    isCompleted: true, quantity: 10000, proofedQuantity: id === 1 ? 5000 : 10000,
+    design: { id, code: "X" + id, availableQuantityForProofing: id === 1 ? 5000 : 0 },
+    ...(id > 2 ? { availableFrontQty: 0, availableBackQty: id === 3 ? 5000 : 0 } : {}),
+  }));
+  const partial = await run(hooks.useAvailableOrderDetailsForProofing({ designTypeId: 4 }));
+  assert.equal(partial.total, 2);
+  assert.deepEqual(partial.designs.map(d => d.readyDesignId), [1, 3]);
+  assert.equal(partial.designs[0].availableQuantity, 5000);
+  assert.equal(partial.designs[1].availableBackQty, 5000);
+  const filters = { designCode: "X", materialTypeId: 18 };
+  const summary = hooks.useProofingAvailableOrderDetailsDesignTypeSummary(true, filters);
+  assert.notDeepEqual(summary.queryKey, hooks.useProofingAvailableOrderDetailsDesignTypeSummary().queryKey);
+  get = async (_, options) => {
+    assert.deepEqual(options.params, filters);
+    return { data: [{ designTypeId: 4, count: 2 }] };
+  };
+  assert.equal((await run(summary))[0].count, partial.total);
   fixture(1, id => ({ id, designId: id }));
   await assert.rejects(run(options), /thiết kế/);
   get = async url => {

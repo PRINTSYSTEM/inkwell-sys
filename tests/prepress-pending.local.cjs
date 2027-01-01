@@ -7,13 +7,13 @@ const { chromium } = require("playwright");
     import {createRoot} from "react-dom/client";
     import {PrepressOrderRow} from "./PrepressOrderRow";
     const root = createRoot(document.querySelector("#root"));
-    window.show = (n, special, term="", pending=true) => {
+    window.show = (n, special, term="", pending=true, id=1) => {
       const proofingOrderDesigns = Array.from({length:n}, (_,i)=>({
         id:i+1,design:{id:i+1,code:"0249HX-N"+String(i).padStart(3,"0")},
         ...special[i]
       }));
       root.render(<table className="text-sm"><tbody><PrepressOrderRow
-        order={{id:1,code:"11528",status:pending?"not_completed":"completed",proofingOrderDesigns}}
+        order={{id,code:"11528",status:pending?"not_completed":"completed",proofingOrderDesigns}}
         compactPendingDesigns={pending} shouldShowExpand={false} onNavigate={()=>window.navigated=true}
         debouncedSearchTerm={term} searchTermLower={term.toLowerCase()}/>
       </tbody></table>);
@@ -64,14 +64,15 @@ const { chromium } = require("playwright");
     });
     p.on("pageerror", (e) => console.error(e.message.slice(0, 150)));
     p.setDefaultTimeout(2200);
-    await p.setContent(
-      "<style>" +
-        css +
-        '</style><div id="root"></div><div style="height:2000px"></div>',
-    );
-    await p.addScriptTag({ content: bundle.outputFiles[0].text });
+    const mount = async () => {
+      await p.setContent(
+        "<style>" + css + '</style><div id="root"></div><div style="height:2000px"></div>',
+      );
+      await p.addScriptTag({ content: bundle.outputFiles[0].text });
+    };
+    await mount();
     const cell = p.locator("td").nth(4);
-    const codes = () => cell.locator("span.font-mono").allTextContents();
+    const codes = () => cell.locator("span.font-mono.whitespace-nowrap").allTextContents();
     const show = async (...args) => {
       await p.mouse.move(1, 1);
       await p.evaluate((args) => window.show(...args), args);
@@ -104,79 +105,86 @@ const { chromium } = require("playwright");
       (await codes()).map((c) => +c.slice(-3)),
       [6, 7, 4, 8, 3],
     );
-    assert.match(await cell.innerText(), /Còn 5 mã/);
-    const region = cell.getByRole("region");
-    const before = await cell.boundingBox();
-    await region.hover();
-    await p.waitForTimeout(510);
-    assert.equal((await codes()).length, 10);
-    const after = await cell.boundingBox();
-    console.log("pinned", before, after);
-    assert.equal(before.height, after.height);
-    await p.mouse.wheel(0, 160);
-    await p.waitForTimeout(240);
-    const scroll = () =>
-      region.evaluate(
-        (el) =>
-          [el, ...el.querySelectorAll("*")].find((e) => e.scrollTop > 0)
-            ?.scrollTop || 0,
+    const hint = cell.getByRole("button", { name: /mã khác/ });
+    const expectCount = async (count) => {
+      await p.waitForFunction(
+        n => document.querySelectorAll("td:nth-child(5) span.font-mono.whitespace-nowrap").length === n,
+        count,
       );
-    assert((await scroll()) > 0);
-    assert(await region.evaluate((el) => el.scrollWidth <= el.clientWidth));
-    assert(
-      await region.evaluate(
-        (el) => el.scrollHeight - el.scrollTop <= el.clientHeight + 1,
-      ),
-    );
-    assert.equal(await p.evaluate(() => scrollY), 0);
-    await p.mouse.wheel(0, 160);
-    await p.waitForTimeout(280);
+      assert.equal((await codes()).length, count);
+    };
+    assert.equal(await hint.innerText(), "+5 mã khác");
+
+    // A quick pass, leaving before 300 ms, and scrolling must not pin rows.
+    await hint.hover();
+    await p.waitForTimeout(120);
+    await p.mouse.move(1, 1);
+    await p.waitForTimeout(330);
+    assert.equal((await codes()).length, 5);
+    await hint.hover();
+    await p.mouse.wheel(0, 30);
+    await p.waitForTimeout(400);
+    assert.equal((await codes()).length, 5);
+    await p.mouse.move(1, 1);
+    await p.evaluate(() => scrollTo(0, 0));
+
+    const before = await cell.boundingBox();
+    await cell.locator("span.font-mono.whitespace-nowrap").first().hover();
+    await expectCount(10);
+    assert.deepEqual((await codes()).slice(0, 5).map(c => +c.slice(-3)), [6, 7, 4, 8, 3]);
+    await p.mouse.move(1, 1);
+    await p.waitForTimeout(350);
+    assert.equal((await codes()).length, 10);
+    assert.equal(await hint.count(), 0);
+    assert((await cell.boundingBox()).height > before.height);
+
+    // Searching expands even a different order, without pinning it afterwards.
+    for (const term of ["11528", "0249HX-N009"]) {
+      await show(10, special, term, true, 2);
+      await expectCount(10);
+      assert.equal(await hint.count(), 0);
+      assert.deepEqual((await codes()).slice(0, 5).map(c => +c.slice(-3)), [6, 7, 4, 8, 3]);
+      const target = term === "11528" ? p.locator("td").nth(1) : cell;
+      assert.equal(await target.locator(".bg-emerald-500").count(), 1);
+    }
+    await show(10, special, "", true, 2);
+    await expectCount(5);
+    await show(15, {}, "", true, 2);
+    assert.equal(await hint.innerText(), "+12 mã khác");
+    const small = await cell.boundingBox();
+    await hint.hover();
+    await p.waitForTimeout(150);
+    assert.equal((await codes()).length, 3);
+    await p.waitForTimeout(220);
+    assert.equal((await codes()).length, 15);
+    const large = await cell.boundingBox();
+    assert(large.height > small.height + 200);
+    assert(await cell.evaluate(el => ![...el.querySelectorAll("*")].some(child =>
+      ["scroll", "auto"].includes(getComputedStyle(child).overflowY) &&
+      child.scrollHeight > child.clientHeight,
+    )));
+    await p.mouse.wheel(0, 180);
+    await p.waitForTimeout(250);
     assert(await p.evaluate(() => scrollY > 0));
     await p.mouse.move(1, 1);
     await p.evaluate(() => scrollTo(0, 0));
-    await p.waitForTimeout(100);
-    assert.equal((await codes()).length, 5);
-    for (const term of ["11528", "0249HX-N009"]) {
-      await show(10, special, term);
-      assert.equal((await codes()).length, 10);
-      assert.equal(await region.count(), 0);
-      if (term === "11528")
-        assert.equal(
-          await p.locator("td").nth(1).locator(".bg-emerald-500").count(),
-          1,
-        );
-      else assert.equal(await cell.locator(".bg-emerald-500").count(), 1);
-    }
-    await show(10, special, "");
-    assert.equal((await codes()).length, 5);
+    await show(10, special, "", true, 1);
+    await expectCount(10);
+    await show(15, {}, "", true, 2);
+    await expectCount(15);
     await show(10, {}, "", false);
-    assert.equal((await codes()).length, 1);
-    await show(30, {});
-    await region.getByText("Còn 27 mã").click();
-    await p.waitForTimeout(80);
-    assert.equal((await codes()).length, 30);
+    await expectCount(1);
+    await show(30, {}, "", true, 3);
+    await hint.click();
+    await expectCount(30);
     assert(!(await p.evaluate(() => window.navigated)));
-    await p.mouse.move(1, 1);
-    await p.waitForTimeout(100);
-    const normal = await cell.boundingBox();
-    await region.hover();
-    await p.waitForTimeout(510);
-    console.log("normal", normal, await cell.boundingBox());
-    assert.equal((await cell.boundingBox()).height, normal.height);
-    assert.equal((await codes()).length, 30);
-    assert(await region.evaluate((el) => el.scrollWidth <= el.clientWidth));
-    await region.hover({ position: { x: 15, y: 90 } });
-    await p.mouse.wheel(0, 180);
-    await p.waitForTimeout(350);
-    assert((await scroll()) > 0);
-    assert.equal(await p.evaluate(() => scrollY), 0);
-    await p.mouse.move(1, 1);
-    await p.waitForTimeout(100);
-    await region.hover();
-    await p.mouse.wheel(0, 300);
-    await p.waitForTimeout(550);
-    assert(await p.evaluate(() => scrollY > 0 && !window.navigated));
-    assert.equal((await codes()).length, 3);
+    await p.reload();
+    await mount();
+    await show(15, {}, "", true, 2);
+    await expectCount(3);
+    await show(10, special, "", true, 1);
+    await expectCount(5);
+    console.log("15 codes, row heights:", small.height, large.height);
     console.log("PASS");
   } finally {
     await b.close();

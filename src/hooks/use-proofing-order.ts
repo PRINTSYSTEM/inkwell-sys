@@ -230,12 +230,8 @@ export const isItemAvailableForProofing = (od: any): boolean => {
   const design = od?.design;
   if (!design) return false;
 
-  // 1. Filter out completed items
-  if (od.isCompleted === true || od.status === "completed" || od.orderDetailStatus === "completed") {
-    return false;
-  }
-
-  // 2. Check split front / back quantities (for 2-sided decal sets)
+  // A delivery may be completed while the next batch still needs proofing.
+  // The queue API checks demand. A decal set may have only one side left.
   const frontQty = od.availableFrontQty ?? od.readyDesign?.availableFrontQty ?? null;
   const backQty = od.availableBackQty ?? od.readyDesign?.availableBackQty ?? null;
 
@@ -246,25 +242,9 @@ export const isItemAvailableForProofing = (od: any): boolean => {
     return remainingFront > 0 || remainingBack > 0;
   }
 
-  // 3. For single items (non-split items):
-  // Check availableQuantity / availableForProofing / availableQuantityForProofing
-  const avForProofing =
-    od.availableForProofing !== undefined && od.availableForProofing !== null
-      ? Number(od.availableForProofing)
-      : od.availableQuantityForProofing !== undefined && od.availableQuantityForProofing !== null
-        ? Number(od.availableQuantityForProofing)
-        : od.availableQuantity !== undefined && od.availableQuantity !== null
-          ? Number(od.availableQuantity)
-          : design.availableQuantityForProofing !== undefined && design.availableQuantityForProofing !== null
-            ? Number(design.availableQuantityForProofing)
-            : undefined;
-
-  // If available quantity is explicitly 0 or <= 0, filter out!
-  if (avForProofing !== undefined && avForProofing !== null && avForProofing <= 0) {
-    return false;
-  }
-
-  return true;
+  const available = od.availableForProofing ?? od.availableQuantityForProofing
+    ?? od.availableQuantity ?? design.availableQuantityForProofing;
+  return available == null || Number(available) > 0;
 };
 
 export type AvailableOrderDetailsForProofingParams =
@@ -596,18 +576,21 @@ export const useAvailableOrderDetailsForProofing = (
 // GET /proofing-orders/available-order-details/design-type-summary
 export const useProofingAvailableOrderDetailsDesignTypeSummary = (
   enabled: boolean = true,
+  filters: { materialTypeId?: number | null; designCode?: string | null } = {},
 ) => {
+  const params = normalizeParams(filters);
   return useQuery<DesignTypeCountResponse[]>({
     queryKey: [
       proofingKeys.all[0],
       "available-order-details",
       "design-type-summary",
+      params,
     ],
     enabled,
     staleTime: 0,
     refetchOnMount: "always",
     queryFn: async ({ signal }) => (await apiRequest.get<DesignTypeCountResponse[]>(
-      API_SUFFIX.PROOFING_AVAILABLE_ORDER_DETAILS + "/design-type-summary", { signal },
+      API_SUFFIX.PROOFING_AVAILABLE_ORDER_DETAILS + "/design-type-summary", { params, signal },
     )).data,
   });
 };
