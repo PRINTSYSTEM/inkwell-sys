@@ -472,7 +472,10 @@ export default function PrepressList() {
 
   // ===== Filter option sources =====
   const { data: designTypesCount = [], ...summaryQuery } =
-    useProofingAvailableOrderDetailsDesignTypeSummary(true);
+    useProofingAvailableOrderDetailsDesignTypeSummary(true, {
+      materialTypeId: viewMode === "designs" ? materialTypeIdForApi : null,
+      designCode: designCodeForApi,
+    });
 
   const designTypeOptions = useMemo(() => {
     const items = Array.isArray(designTypesData)
@@ -485,6 +488,11 @@ export default function PrepressList() {
         const id = row?.designTypeId;
         if (typeof id === "number") countMap.set(id, row?.count ?? 0);
       });
+    }
+
+    // The two requests can straddle a queue update. This tab has loaded every page.
+    if (viewMode === "designs" && selectedDesignTypeId != null && availableDesignsData) {
+      countMap.set(selectedDesignTypeId, availableDesignsData.total);
     }
 
     const baseOptions = items.map((dt: any) => ({
@@ -513,7 +521,7 @@ export default function PrepressList() {
     });
 
     return result;
-  }, [designTypesData, designTypesCount]);
+  }, [designTypesData, designTypesCount, viewMode, selectedDesignTypeId, availableDesignsData]);
 
   const materialTypeOptions = availableDesignsData?.materialTypeOptions ?? [];
 

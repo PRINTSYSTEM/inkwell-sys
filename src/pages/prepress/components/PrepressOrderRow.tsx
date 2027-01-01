@@ -132,7 +132,12 @@ const isReprintDesign = (pod: any) => Boolean(pod.isReprint || pod.design?.isRep
 const isVipDesign = (pod: any) =>
   Boolean(pod.customerIsVip || pod.design?.customerIsVip || pod.design?.customer?.isVip);
 
-function PendingDesigns({ designs, renderCode }: {
+// Keep only IDs across filtering and row remounts. A page reload resets the set.
+const expandedPendingOrders = new Set<number>();
+
+function PendingDesigns({ orderId, searching, designs, renderCode }: {
+  orderId: number;
+  searching: boolean;
   designs: any[];
   renderCode: (pod: any, index: number) => React.ReactNode;
 }) {
@@ -150,63 +155,53 @@ function PendingDesigns({ designs, renderCode }: {
     return { pinned: [...urgent, ...vip, ...reprints], regular };
   }, [designs]);
 
-  const [active, setActive] = useState(false);
-  const timer = React.useRef<number>();
-  React.useEffect(() => () => window.clearTimeout(timer.current), []);
+  const [expanded, setExpanded] = useState(() => expandedPendingOrders.has(orderId));
+  const timer = React.useRef<number | undefined>(undefined);
   const slots = Math.max(0, 3 - pinned.length);
   const hidden = regular.length - slots;
-  if (hidden <= 0) return <>{[...pinned, ...regular].map(renderCode)}</>;
+  const collapsed = !expanded && !searching && hidden > 0;
 
-  // The hint occupies one row, reused for scrolling when all three slots are pinned.
+  const cancelHover = React.useCallback(() => {
+    window.clearTimeout(timer.current);
+    timer.current = undefined;
+  }, []);
+  React.useEffect(() => cancelHover, [cancelHover, collapsed]);
+
+  const expand = () => {
+    cancelHover();
+    expandedPendingOrders.add(orderId);
+    setExpanded(true);
+  };
+
   return (
     <div
       className="flex flex-col gap-1.5"
       onPointerEnter={(event) => {
-        if (event.pointerType === "mouse") {
-          timer.current = window.setTimeout(() => setActive(true), 400);
+        if (collapsed && event.pointerType === "mouse") {
+          timer.current = window.setTimeout(expand, 300);
         }
       }}
-      onPointerLeave={() => {
-        window.clearTimeout(timer.current);
-        setActive(false);
-      }}
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget) && !event.currentTarget.matches(":hover")) {
-          setActive(false);
-        }
-      }}
+      onPointerLeave={cancelHover}
+      onPointerCancel={cancelHover}
+      onWheel={cancelHover}
     >
       {pinned.map(renderCode)}
-      <div
-        role="region"
-        aria-label={`Mã hàng thường (${regular.length})`}
-        tabIndex={0}
-        onFocus={(event) => {
-          if (event.target.matches(":focus-visible")) setActive(true);
-        }}
-        className={cn(
-          "flex flex-col gap-1.5 rounded cursor-auto [scrollbar-width:thin] [scrollbar-gutter:stable]",
-          active
-            ? "overflow-y-auto snap-y snap-mandatory bg-blue-100 ring-1 ring-blue-300 [scrollbar-color:#2563eb_#bfdbfe] dark:bg-blue-950 dark:ring-blue-700 dark:[scrollbar-color:#93c5fd_#1e40af] [&>*]:snap-start"
-            : "overflow-hidden",
-        )}
-        // Each code (or the hint) is h-5, separated by gap-1.5.
-        style={{ height: `${(slots + 1) * 1.25 + slots * 0.375}rem` }}
-      >
-        {(active ? regular : regular.slice(0, slots)).map((pod, i) => renderCode(pod, pinned.length + i))}
-        {!active && (
-          <span
-            className="flex h-5 shrink-0 items-center gap-1 text-[11px] font-medium text-blue-600 dark:text-blue-400"
-            onClick={(event) => {
-              event.stopPropagation();
-              setActive(true);
-            }}
-          >
-            <ChevronDown className="size-3" />
-            Còn {hidden} mã
-          </span>
-        )}
-      </div>
+      {(collapsed ? regular.slice(0, slots) : regular).map((pod, i) =>
+        renderCode(pod, pinned.length + i),
+      )}
+      {collapsed && (
+        <button
+          type="button"
+          className="flex h-5 items-center gap-1 text-[11px] font-medium text-blue-600 hover:underline dark:text-blue-400"
+          onClick={(event) => {
+            event.stopPropagation();
+            expand();
+          }}
+        >
+          <ChevronDown className="size-3" />
+          +{hidden} mã khác
+        </button>
+      )}
     </div>
   );
 }
@@ -628,8 +623,14 @@ export const PrepressOrderRow = React.memo(function PrepressOrderRow({
         <TableCell className="py-3 font-bold text-xs align-top min-w-[130px] w-36 text-slate-800 dark:text-slate-200">
           <div className="flex flex-col gap-1.5">
             {designs.length > 0 ? (
-              compactPendingDesigns && !debouncedSearchTerm.trim() ? (
-                <PendingDesigns designs={designs} renderCode={renderCode} />
+              compactPendingDesigns ? (
+                <PendingDesigns
+                  key={order.id}
+                  orderId={order.id}
+                  searching={!!debouncedSearchTerm.trim()}
+                  designs={designs}
+                  renderCode={renderCode}
+                />
               ) : (
                 (showAllDesigns ? designs : designs.slice(0, 1)).map(renderCode)
               )

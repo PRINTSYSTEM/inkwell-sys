@@ -718,10 +718,6 @@ export default function ProofingOrderDetailPage() {
       user?.role === ROLE.PROOFER ||
       user?.role === ROLE.DESIGN_LEAD);
 
-  // Server-provided design type counts for available order details (used in empty-order filter UI)
-  const { data: designTypesCount = [], ...summaryQuery } =
-    useProofingAvailableOrderDetailsDesignTypeSummary(isEmptyOrder);
-
   // Selection state for adding designs (when order is empty)
   const {
     selectedDesigns,
@@ -844,6 +840,11 @@ export default function ProofingOrderDetailPage() {
       designCode: designCodeForApi,
     } : undefined);
 
+  const { data: designTypesCount = [], ...summaryQuery } =
+    useProofingAvailableOrderDetailsDesignTypeSummary(isEmptyOrder, {
+      materialTypeId, designCode: designCodeForApi,
+    });
+
   // Get available designs for adding (same material type, exclude already added designs) - for non-empty orders
   const availableDesignsForAdding = useMemo(() => {
     if (!availableDesignsData?.designs || !order) return [];
@@ -952,6 +953,10 @@ export default function ProofingOrderDetailPage() {
       });
     }
 
+    if (isEmptyOrder && selectedDesignTypeId != null && availableDesignsData) {
+      countMap.set(selectedDesignTypeId, availableDesignsData.total);
+    }
+
     const baseOptions = designTypeItems.map((dt) => ({
       id: dt.id,
       name: dt.name || "",
@@ -978,7 +983,7 @@ export default function ProofingOrderDetailPage() {
     });
 
     return result;
-  }, [designTypesData, availableDesignsData?.designs, designTypesCount]);
+  }, [designTypesData, availableDesignsData, designTypesCount, isEmptyOrder, selectedDesignTypeId]);
 
   const [hasAutoSelected, setHasAutoSelected] = useState(false);
 
