@@ -199,8 +199,6 @@ export function DieExportDialog({
       proofingOrderCode: debouncedProofingOrderCode.trim() || "",
       category: categoryFilter === "all" ? undefined : categoryFilter,
       isUsable: true,
-      pageSize: 100,
-      pageNumber: 1,
     };
   }, [
     open,
@@ -216,7 +214,8 @@ export function DieExportDialog({
     data: searchDiesData,
     isLoading: isLoadingDies,
     isError: searchError,
-  } = useSearchDies(searchParams);
+    refetch: retryDies,
+  } = useSearchDies(searchParams, true);
 
   const allDies = searchDiesData?.items || [];
 
@@ -1366,6 +1365,10 @@ export function DieExportDialog({
                     <Loader2 className="h-6 w-6 animate-spin text-primary mr-2" />
                     <span className="text-xs text-slate-500">Đang tìm kiếm khuôn bế...</span>
                   </div>
+                ) : searchError ? (
+                  <button type="button" className="underline" onClick={() => void retryDies()}>
+                    Chưa tải đủ khuôn bế. Tải lại
+                  </button>
                 ) : availableDies.length === 0 ? (
                   <div className="flex flex-col items-center justify-center h-full py-12 text-center">
                     <Package className="h-10 w-10 text-slate-300 mb-2" />

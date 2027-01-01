@@ -1,4 +1,5 @@
-import { useState, useMemo, useEffect, useRef } from "react";
+import { useDesignWork } from "./useDesignWork";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { cn, formatImageUrl } from "@/lib/utils";
 import {
@@ -9,15 +10,11 @@ import {
   Edit3,
   AlertCircle,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
   Plus,
   ExternalLink,
   ImageIcon,
-  Loader2,
   SlidersHorizontal,
   Eye,
-  Calendar,
   RotateCcw,
   XCircle,
   type LucideIcon,
@@ -28,8 +25,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { DateRangePicker } from "@/components/forms/DateRangePicker";
-import { DateRange } from "react-day-picker";
 import {
   Select,
   SelectContent,
@@ -55,7 +50,7 @@ import {
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { ImageViewerDialog } from "@/components/design/image-viewer-dialog";
 
-import { useMyDesigns, useGenerateDesignExcel, useReprintDesign } from "@/hooks";
+import { useReprintDesign } from "@/hooks";
 import {
   Dialog,
   DialogContent,
@@ -89,20 +84,7 @@ const DESIGN_STATUS_ICONS: Record<DesignStatusKey, LucideIcon> = {
 export default function MyWorkPage() {
   const navigate = useNavigate();
   // State
-  const [currentPage, setCurrentPage] = useState(1);
-  const [pageInput, setPageInput] = useState<string>("");
-  const [statusFilter, setStatusFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
-  const [downloadingId, setDownloadingId] = useState<number | null>(null);
-  const [selectedMonth, setSelectedMonth] = useState<number | null>(
-    new Date().getMonth() + 1
-  );
-  const [selectedYear, setSelectedYear] = useState<number | null>(
-    new Date().getFullYear()
-  );
-  const [dateRange, setDateRange] = useState<DateRange | undefined>();
-  const pageSize = 10;
-  const tableContainerRef = useRef<HTMLDivElement>(null);
   const queryClient = useQueryClient();
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   // Reprint dialog state (from list)
@@ -113,179 +95,12 @@ export default function MyWorkPage() {
   const reprintDesignMutation = useReprintDesign();
   const [viewingImage, setViewingImage] = useState<{ url: string; title?: string } | null>(null);
 
-  // Compute date range & month/year query parameters for API calls
-  const dateQueryParams = useMemo(() => {
-    if (dateRange?.from) {
-      const start = new Date(dateRange.from);
-      start.setHours(0, 0, 0, 0);
-      const end = new Date(dateRange.to || dateRange.from);
-      end.setHours(23, 59, 59, 999);
-      const startIso = start.toISOString();
-      const endIso = end.toISOString();
-      return {
-        startDate: startIso,
-        endDate: endIso,
-        fromDate: startIso,
-        toDate: endIso,
-      };
-    }
+  const work = useDesignWork(true, searchQuery);
+  const { status: statusFilter, setStatus: setStatusFilter, items: filteredDesigns,
+    loading: isLoading, tableContainerRef } = work;
+  const statuses = (Object.keys(designStatusConfig) as DesignStatusKey[]).filter(work.accepts);
+  const total = work.stats ? Object.values(work.stats.byStatus).reduce((n, count) => n + count, 0) : "–";
 
-    if (selectedMonth && selectedYear) {
-      const start = new Date(selectedYear, selectedMonth - 1, 1, 0, 0, 0, 0);
-      const end = new Date(selectedYear, selectedMonth, 0, 23, 59, 59, 999);
-      const startIso = start.toISOString();
-      const endIso = end.toISOString();
-      return {
-        month: selectedMonth,
-        year: selectedYear,
-        startDate: startIso,
-        endDate: endIso,
-        fromDate: startIso,
-        toDate: endIso,
-      };
-    }
-
-    if (selectedYear) {
-      const start = new Date(selectedYear, 0, 1, 0, 0, 0, 0);
-      const end = new Date(selectedYear, 11, 31, 23, 59, 59, 999);
-      const startIso = start.toISOString();
-      const endIso = end.toISOString();
-      return {
-        year: selectedYear,
-        startDate: startIso,
-        endDate: endIso,
-        fromDate: startIso,
-        toDate: endIso,
-      };
-    }
-
-    return {};
-  }, [dateRange, selectedMonth, selectedYear]);
-
-  // API - paginated list for table
-  const { data, isLoading, isError } = useMyDesigns({
-    pageNumber: currentPage,
-    pageSize,
-    status: statusFilter === "all" ? "" : statusFilter,
-    ...dateQueryParams,
-  });
-
-  // API - full list query for accurate status tab stats across all pages
-  const { data: allMyDesignsData } = useMyDesigns({
-    pageNumber: 1,
-    pageSize: 1000,
-    status: "", // all statuses
-    ...dateQueryParams,
-  });
-
-  const allMyDesigns = useMemo(() => allMyDesignsData?.items || [], [allMyDesignsData?.items]);
-
-  const { mutate: generateExcel } = useGenerateDesignExcel();
-
-  // Derived data
-  const totalCount = data?.total || 0;
-  const totalPages = data?.totalPages || 1;
-  const currentPageNum = data?.page || currentPage;
-  const hasPreviousPage = currentPageNum > 1;
-  const hasNextPage = currentPageNum < totalPages;
-
-  // Auto-adjust currentPage if it exceeds totalPages
-  // Only adjust when data is actually loaded (not undefined) to avoid resetting during data fetch
-  useEffect(() => {
-    if (data && totalPages > 0 && currentPage > totalPages) {
-      setCurrentPage(1);
-    }
-  }, [totalPages, currentPage, data]);
-
-  // Sync pageInput with currentPage
-  useEffect(() => {
-    setPageInput(currentPageNum.toString());
-  }, [currentPageNum]);
-
-  // Scroll to top of table when page changes
-  useEffect(() => {
-    if (tableContainerRef.current) {
-      tableContainerRef.current.scrollTop = 0;
-    }
-  }, [currentPage]);
-
-  // Pagination handlers
-  const handlePageChange = (newPage: number) => {
-    if (newPage >= 1 && newPage <= totalPages) {
-      setCurrentPage(newPage);
-    }
-  };
-
-  const handlePreviousPage = () => {
-    if (currentPage > 1) {
-      setCurrentPage((prev) => prev - 1);
-    }
-  };
-
-  const handleNextPage = () => {
-    if (currentPage < totalPages) {
-      setCurrentPage((prev) => prev + 1);
-    }
-  };
-
-  const handlePageInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const value = e.target.value;
-    if (value === "") {
-      setPageInput("");
-      return;
-    }
-    const page = parseInt(value, 10);
-    if (!isNaN(page)) {
-      setPageInput(page.toString());
-    }
-  };
-
-  const handlePageInputBlur = () => {
-    const page = parseInt(pageInput, 10);
-    if (!isNaN(page) && page >= 1 && page <= totalPages) {
-      setCurrentPage(page);
-    } else {
-      setPageInput(currentPageNum.toString());
-    }
-  };
-
-  // Memoize designs to avoid useMemo dependency warnings
-  const memoizedDesigns = useMemo(() => data?.items || [], [data?.items]);
-
-  // Filter by search query (client-side)
-  const filteredDesigns = useMemo(() => {
-    if (!searchQuery.trim()) return memoizedDesigns;
-    const query = searchQuery.toLowerCase();
-    return memoizedDesigns.filter(
-      (d) =>
-        d.code?.toLowerCase().includes(query) ||
-        d.designName?.toLowerCase().includes(query) ||
-        d.designType?.name?.toLowerCase().includes(query) ||
-        d.materialType?.name?.toLowerCase().includes(query)
-    );
-  }, [memoizedDesigns, searchQuery]);
-
-  // Stats - calculated across all designs for accurate tab counts
-  const stats = useMemo(() => {
-    const sourceList = allMyDesigns.length > 0 ? allMyDesigns : memoizedDesigns;
-    const grandTotal = allMyDesignsData?.total ?? totalCount;
-    return {
-      total: grandTotal,
-      received_info: sourceList.filter((d) => d.status === "received_info").length,
-      designing: sourceList.filter((d) => d.status === "designing").length,
-      editing: sourceList.filter((d) => d.status === "editing").length,
-      waiting_for_customer_approval: sourceList.filter(
-        (d) => d.status === "waiting_for_customer_approval"
-      ).length,
-      confirmed_for_printing: sourceList.filter(
-        (d) => d.status === "confirmed_for_printing"
-      ).length,
-      returned: sourceList.filter((d) => d.status === "returned").length,
-      cancelled: sourceList.filter((d) => d.status === "cancelled").length,
-    };
-  }, [allMyDesigns, allMyDesignsData?.total, memoizedDesigns, totalCount]);
-
-  // Get status info
   const getStatusInfo = (design: DesignResponse) => {
     const status = (design.status || "received_info") as DesignStatusKey;
     const config =
@@ -294,41 +109,8 @@ export default function MyWorkPage() {
     return { status, config, Icon };
   };
 
-  // Loading state
-  if (isLoading) {
-    return (
-      <div className="h-full flex items-center justify-center">
-        <div className="text-center space-y-3">
-          <Loader2 className="h-8 w-8 animate-spin mx-auto text-primary" />
-          <p className="text-sm text-muted-foreground">
-            Đang tải công việc của bạn...
-          </p>
-        </div>
-      </div>
-    );
-  }
-
-  // Error state
-  if (isError) {
-    return (
-      <div className="h-full flex items-center justify-center">
-        <Card className="max-w-md w-full">
-          <CardContent className="p-8 text-center">
-            <AlertCircle className="h-12 w-12 mx-auto text-destructive mb-4" />
-            <h2 className="text-lg font-semibold mb-2">
-              Không thể tải dữ liệu
-            </h2>
-            <p className="text-sm text-muted-foreground">
-              Vui lòng thử lại sau hoặc liên hệ quản trị viên
-            </p>
-          </CardContent>
-        </Card>
-      </div>
-    );
-  }
-
   return (
-    <div className="h-full flex flex-col overflow-hidden bg-background">
+    <div className="h-full flex flex-col overflow-y-auto bg-background">
       {/* Header */}
       <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between mb-4 shrink-0">
         <div>
@@ -337,48 +119,6 @@ export default function MyWorkPage() {
           </h1>
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          <Calendar className="w-3.5 h-3.5 text-muted-foreground mr-0.5" />
-          <Select
-            value={selectedMonth?.toString() || "all"}
-            onValueChange={(v) => {
-              setSelectedMonth(v === "all" ? null : parseInt(v));
-              setCurrentPage(1);
-            }}
-          >
-            <SelectTrigger className="w-[100px] h-8 text-xs bg-card">
-              <SelectValue placeholder="Tháng" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">Tất cả</SelectItem>
-              {Array.from({ length: 12 }, (_, i) => (
-                <SelectItem key={i + 1} value={(i + 1).toString()}>
-                  Tháng {i + 1}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Select
-            value={selectedYear?.toString() || "all"}
-            onValueChange={(v) => {
-              setSelectedYear(v === "all" ? null : parseInt(v));
-              setCurrentPage(1);
-            }}
-          >
-            <SelectTrigger className="w-[90px] h-8 text-xs bg-card">
-              <SelectValue placeholder="Năm" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">Tất cả</SelectItem>
-              {Array.from({ length: 5 }, (_, i) => {
-                const year = new Date().getFullYear() - 2 + i;
-                return (
-                  <SelectItem key={year} value={year.toString()}>
-                    {year}
-                  </SelectItem>
-                );
-              })}
-            </SelectContent>
-          </Select>
           <Button
             onClick={() => setCreateDialogOpen(true)}
             className="gap-2 font-semibold shadow-md shrink-0 h-8 text-sm"
@@ -389,14 +129,14 @@ export default function MyWorkPage() {
         </div>
       </div>
 
+      {work.controls}
       {/* Stats Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 mb-3 shrink-0 px-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2 mb-3 shrink-0 px-3">
         <Card
           className={`cursor-pointer transition-all p-1 px-1.5 border hover:border-slate-350 ${statusFilter === "all" ? "ring-2 ring-primary bg-slate-50 dark:bg-slate-900" : "hover:shadow-md bg-card"
             }`}
           onClick={() => {
             setStatusFilter("all");
-            setCurrentPage(1);
           }}
         >
           <CardContent className="p-0 flex items-center justify-between h-full min-h-[26px] px-0.5 gap-1">
@@ -404,14 +144,14 @@ export default function MyWorkPage() {
               Tổng cộng
             </span>
             <span className="text-[11px] font-extrabold text-foreground ml-1 shrink-0 bg-muted px-1.5 py-0.2 rounded">
-              {stats.total}
+              {total}
             </span>
           </CardContent>
         </Card>
 
-        {(Object.keys(designStatusConfig) as DesignStatusKey[]).map((key) => {
+        {statuses.map((key) => {
           const config = designStatusConfig[key];
-          const count = stats[key as keyof typeof stats] || 0;
+          const count = work.count(key);
           const Icon = DESIGN_STATUS_ICONS[key];
           const isActive = statusFilter === key;
 
@@ -445,7 +185,6 @@ export default function MyWorkPage() {
               className={cn("cursor-pointer transition-all p-1 px-1.5", cardBgAndBorder)}
               onClick={() => {
                 setStatusFilter(key);
-                setCurrentPage(1);
               }}
             >
               <CardContent className="p-0 flex items-center justify-between h-full min-h-[26px] px-0.5 gap-1">
@@ -479,22 +218,10 @@ export default function MyWorkPage() {
 
         {/* Filters */}
         <div className="flex items-center gap-2">
-          <DateRangePicker
-            value={dateRange}
-            onValueChange={(range) => {
-              setDateRange(range);
-              setCurrentPage(1);
-            }}
-            placeholder="Chọn khoảng ngày"
-            showClear
-            className="w-[200px] h-9 text-sm bg-card"
-          />
-
           <Select
             value={statusFilter}
             onValueChange={(v) => {
               setStatusFilter(v);
-              setCurrentPage(1);
             }}
           >
             <SelectTrigger className="w-[180px] h-9 text-sm">
@@ -503,7 +230,7 @@ export default function MyWorkPage() {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">Tất cả trạng thái</SelectItem>
-              {(Object.keys(designStatusConfig) as DesignStatusKey[]).map(
+              {statuses.map(
                 (key) => (
                   <SelectItem key={key} value={key}>
                     {designStatusConfig[key].label}
@@ -513,22 +240,14 @@ export default function MyWorkPage() {
             </SelectContent>
           </Select>
 
-          {(searchQuery ||
-            statusFilter !== "all" ||
-            selectedMonth !== null ||
-            selectedYear !== null ||
-            dateRange !== undefined) && (
+          {(searchQuery || statusFilter !== "all" || work.history) && (
               <Button
                 variant="ghost"
                 size="sm"
                 className="h-9 text-xs"
                 onClick={() => {
                   setSearchQuery("");
-                  setStatusFilter("all");
-                  setSelectedMonth(new Date().getMonth() + 1);
-                  setSelectedYear(new Date().getFullYear());
-                  setDateRange(undefined);
-                  setCurrentPage(1);
+                  work.reset();
                 }}
               >
                 <SlidersHorizontal className="w-3.5 h-3.5 mr-1.5" />
@@ -539,7 +258,7 @@ export default function MyWorkPage() {
       </div>
 
       {/* Table */}
-      <Card className="flex-1 flex flex-col min-h-0 overflow-hidden">
+      <Card className="flex-1 flex flex-col min-h-48 overflow-hidden">
         <div ref={tableContainerRef} className="overflow-auto flex-1 relative">
           <table className="w-full caption-bottom text-sm">
             <TableHeader className="sticky top-0 bg-background z-10">
@@ -573,7 +292,6 @@ export default function MyWorkPage() {
               ) : filteredDesigns.length > 0 ? (
                 filteredDesigns.map((design) => {
                   const { config, Icon } = getStatusInfo(design);
-                  const isDownloading = downloadingId === design.id;
 
                   return (
                     <TableRow
@@ -588,6 +306,7 @@ export default function MyWorkPage() {
                           const rawFull = design.designImageUrl || design.designFileUrl || (design as any).files?.[0]?.fileUrl || rawThumb;
                           const thumbUrl = formatImageUrl(rawThumb);
                           const fullUrl = formatImageUrl(rawFull);
+                          if (!thumbUrl) return <span className="text-muted-foreground" aria-label="Chưa có ảnh">—</span>;
 
                           return (
                             <div
@@ -603,7 +322,7 @@ export default function MyWorkPage() {
                               }}
                             >
                               <img
-                                src={thumbUrl || "/placeholder.svg"}
+                                src={thumbUrl}
                                 alt={design.designName || "image"}
                                 loading="lazy"
                                 decoding="async"
@@ -647,9 +366,7 @@ export default function MyWorkPage() {
                       {/* Dimensions */}
                       <TableCell className="py-3">
                         <span className="text-sm font-mono font-semibold">
-                          {design.width
-                            ? `${design.length} x ${design.width} x ${design.height}`
-                            : `${design.length} x ${design.height}`}
+                          {[design.length, design.width, design.height].filter(value => value != null).join(" × ") || "—"}
                         </span>
                       </TableCell>
 
@@ -666,7 +383,7 @@ export default function MyWorkPage() {
                       {/* Updated At */}
                       <TableCell className="py-3">
                         <span className="text-sm font-medium text-muted-foreground">
-                          {formatDate(design.updatedAt)}
+                          {formatDate(design.updatedAt ?? design.createdAt)}
                         </span>
                       </TableCell>
                       {/* Actions */}
@@ -699,22 +416,7 @@ export default function MyWorkPage() {
                   <TableCell colSpan={8} className="text-center py-12">
                     <div className="flex flex-col items-center justify-center text-muted-foreground">
                       <Palette className="w-10 h-10 mb-2 opacity-50" />
-                      <h3 className="text-sm font-semibold mb-1">
-                        {searchQuery ||
-                          statusFilter !== "all" ||
-                          selectedMonth !== null ||
-                          selectedYear !== null
-                          ? "Không tìm thấy thiết kế"
-                          : "Chưa có thiết kế nào"}
-                      </h3>
-                      <p className="text-xs text-muted-foreground">
-                        {searchQuery ||
-                          statusFilter !== "all" ||
-                          selectedMonth !== null ||
-                          selectedYear !== null
-                          ? "Thử thay đổi bộ lọc hoặc từ khóa tìm kiếm"
-                          : "Các thiết kế được giao cho bạn sẽ hiển thị ở đây"}
-                      </p>
+                      {work.empty}
                     </div>
                   </TableCell>
                 </TableRow>
@@ -723,67 +425,7 @@ export default function MyWorkPage() {
           </table>
         </div>
 
-        {/* Pagination */}
-        {totalCount > 0 && (
-          <div className="flex items-center justify-between border-t px-3 py-2 shrink-0 bg-background">
-            <div className="text-xs text-muted-foreground">
-              Hiển thị{" "}
-              <span className="font-medium text-foreground">
-                {(currentPageNum - 1) * pageSize + 1}
-              </span>
-              {" - "}
-              <span className="font-medium text-foreground">
-                {Math.min(currentPageNum * pageSize, totalCount)}
-              </span>{" "}
-              trong tổng số{" "}
-              <span className="font-medium text-foreground">{totalCount}</span>{" "}
-              thiết kế
-            </div>
-            <div className="flex items-center space-x-2">
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-8"
-                onClick={handlePreviousPage}
-                disabled={!hasPreviousPage || isLoading}
-              >
-                <ChevronLeft className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Trang trước</span>
-              </Button>
-              <div className="flex items-center space-x-1">
-                <span className="text-xs text-muted-foreground">Trang</span>
-                <Input
-                  type="number"
-                  min="1"
-                  max={totalPages}
-                  value={pageInput}
-                  onChange={handlePageInputChange}
-                  onBlur={handlePageInputBlur}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.currentTarget.blur();
-                    }
-                  }}
-                  className="w-14 h-8 text-center text-xs"
-                  disabled={isLoading}
-                />
-                <span className="text-xs text-muted-foreground">
-                  / {totalPages}
-                </span>
-              </div>
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-8"
-                onClick={handleNextPage}
-                disabled={!hasNextPage || isLoading}
-              >
-                <span className="hidden sm:inline">Trang sau</span>
-                <ChevronRight className="h-3.5 w-3.5" />
-              </Button>
-            </div>
-          </div>
-        )}
+        {work.pagination}
       </Card>
       <DesignCreateDialog
         open={createDialogOpen}

@@ -106,6 +106,8 @@ interface PrepressDetailDialogsProps {
   isAddDesignDialogOpen: boolean;
   setIsAddDesignDialogOpen: (val: boolean) => void;
   availableDesignsForAdding: any[];
+  loadingDesigns: boolean;
+  retryDesigns?: () => void;
   currentDesignForAdding: any;
   addDesignsMutate: any;
   isAddingDesigns: boolean;
@@ -204,6 +206,8 @@ export function PrepressDetailDialogs(props: PrepressDetailDialogsProps) {
     isAddDesignDialogOpen,
     setIsAddDesignDialogOpen,
     availableDesignsForAdding,
+    loadingDesigns,
+    retryDesigns,
     currentDesignForAdding,
     addDesignsMutate,
     isAddingDesigns,
@@ -784,6 +788,8 @@ export function PrepressDetailDialogs(props: PrepressDetailDialogsProps) {
         open={isAddDesignDialogOpen}
         onOpenChange={setIsAddDesignDialogOpen}
         availableDesigns={availableDesignsForAdding}
+        loadingDesigns={loadingDesigns}
+        retryDesigns={retryDesigns}
         materialTypeName={order.materialType?.name}
         currentDesign={currentDesignForAdding}
         onSubmit={async (orderDetailItems) => {

@@ -1,0 +1,294 @@
+.dispatch-page {
+  container: dispatch / inline-size;
+}
+
+.dispatch-page .dispatch-summary {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+@container dispatch (width < 1080px) {
+  .dispatch-page .dispatch-summary {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* The sidebar changes the available width independently of the viewport. */
+/* Keep the active job visible all the way from its code to its actions. */
+.dispatch-pending .dispatch-regular { background: white; }
+.dispatch-pending .dispatch-regular:nth-child(even) { background: #f1f5f9; }
+.dispatch-pending .dispatch-regular:is(:hover, :focus-within) { background: #eff6ff; }
+
+.dispatch-pending tbody > tr:is(:hover, :has(:focus-visible)) {
+  outline: 2px solid #5282bc;
+  outline-offset: -2px;
+}
+
+@container dispatch (width >= 1460px) {
+  .dispatch-pending tbody > tr + tr { border-top: 2px solid #cbd5e1; }
+}
+
+@container dispatch (width < 1460px) {
+  .dispatch-pending {
+    display: block;
+
+    --columns: 32px 40px 56px 84px minmax(0, 1fr) 98px;
+    --layout:
+      "number photo code type specs status"
+      "number photo time time specs status"
+      "note note note note note note"
+      "checks checks checks checks checks checks"
+      "actions actions actions actions actions actions";
+  }
+
+  .dispatch-pending thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+
+  .dispatch-pending tbody {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 4px;
+    background: #e2e8f0;
+  }
+  .dispatch-pending tbody > tr { display: grid; }
+}
+
+@container dispatch (width < 1000px) {
+  .dispatch-completed {
+    display: block;
+
+    --columns: 40px 1fr 1fr 1fr;
+    --layout:
+      "number code type specs"
+      "operator operator time status"
+      "actions actions actions actions";
+  }
+
+  .dispatch-completed thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+
+  .dispatch-completed tbody { display: block; }
+  .dispatch-completed tbody > tr { display: grid; }
+}
+
+@container dispatch (width < 520px) {
+  .dispatch-page .dispatch-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .dispatch-pending {
+    --columns: 24px 36px 56px 1fr auto;
+    --layout:
+      "number photo code type status"
+      "number photo time time status"
+      "specs specs specs specs specs"
+      "note note note note note"
+      "checks checks checks checks checks"
+      "actions actions actions actions actions";
+  }
+
+  .dispatch-completed {
+    --columns: 32px 1fr 1fr;
+    --layout:
+      "number code type"
+      "specs specs status"
+      "operator operator time"
+      "actions actions actions";
+  }
+}
+
+.dispatch-page :is(.dispatch-pending, .dispatch-completed) tbody > tr {
+  grid-template-columns: var(--columns);
+  grid-template-areas: var(--layout);
+  align-items: center;
+}
+
+.dispatch-page [data-field] {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dispatch-page [data-field="number"] { grid-area: number; }
+.dispatch-page [data-field="code"] { grid-area: code; }
+.dispatch-page [data-field="photo"] { grid-area: photo; }
+.dispatch-page [data-field="type"] { grid-area: type; }
+.dispatch-page [data-field="specs"] { grid-area: specs; }
+.dispatch-page [data-field="checks"] { grid-area: checks; }
+.dispatch-page [data-field="status"] { grid-area: status; }
+.dispatch-page [data-field="time"] { grid-area: time; }
+.dispatch-page [data-field="note"] { grid-area: note; }
+.dispatch-page [data-field="actions"] { grid-area: actions; }
+.dispatch-page [data-field="operator"] { grid-area: operator; }
+
+@container dispatch (width < 1460px) {
+  .dispatch-pending tbody > tr {
+    padding: 6px 8px;
+    column-gap: 8px;
+    border-bottom: 0;
+    border-radius: 8px;
+    box-shadow: inset 0 0 0 1px #b6c4d5;
+  }
+
+  .dispatch-pending [data-field] { padding: 0; }
+  .dispatch-pending [data-field="photo"] > div { width: 100%; height: auto; aspect-ratio: 1; }
+  .dispatch-pending [data-field="code"] > span { font: 700 16px/1.25 ui-monospace, monospace; }
+  .dispatch-pending [data-field="time"] > span { color: #64748b; font-weight: 500; font-family: inherit; }
+  .dispatch-pending [data-field="specs"] > div {
+    flex-flow: row wrap;
+    column-gap: 10px;
+    border-left: 1px solid #e2e8f0;
+    padding-left: 14px;
+  }
+  .dispatch-pending [data-field="specs"] [title] { width: 100%; font-size: 13px; }
+  .dispatch-pending [data-field="status"] > div { align-items: flex-end; }
+  .dispatch-pending [data-field="status"] > div > div { font-size: 11px; padding: 4px 7px; }
+  .dispatch-pending .dispatch-pin,
+  .dispatch-pending [data-field="status"] > div > span,
+  .dispatch-pending [data-empty="true"] { display: none; }
+  .dispatch-pending [data-field="note"] { margin-top: 4px; }
+  .dispatch-pending .dispatch-note-label { font-style: normal; color: #475569; }
+  .dispatch-pending .dispatch-actions[data-eligible="true"] button:last-child {
+    color: #92400e;
+    border: 1px solid #fcd38c;
+    background: #fffbeb;
+  }
+  .dispatch-pending .dispatch-actions[data-eligible="true"] button:last-child:hover { background: #fef3c7; }
+  .dispatch-pending .dispatch-actions button:disabled { color: #64748b; opacity: 1; background: #f1f5f9; }
+
+  .dispatch-pending [data-field="checks"] > div {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    gap: 8px;
+    margin-top: 6px;
+  }
+  .dispatch-pending [data-field="checks"] > div > div { padding: 3px 8px; }
+  .dispatch-pending [data-field="checks"] span.font-bold { font-size: 12px; }
+  .dispatch-pending [data-field="checks"] span.truncate { font-size: 11px; }
+  .dispatch-pending [role="checkbox"] { width: 16px; height: 16px; flex-shrink: 0; }
+
+  .dispatch-pending .dispatch-actions {
+    width: 100%;
+    margin-top: 6px;
+    gap: 8px;
+  }
+
+  .dispatch-pending .dispatch-actions button {
+    height: auto;
+    min-height: 28px;
+    font-size: 11px;
+    gap: 5px;
+    white-space: normal;
+  }
+}
+
+@container dispatch (width >= 1460px) {
+  .dispatch-note-label { display: none; }
+}
+
+@container dispatch (520px <= width < 590px) {
+  .dispatch-pending [data-field="specs"] > div { flex-direction: column; }
+}
+
+@container dispatch (1060px <= width < 1460px) {
+  .dispatch-pending {
+    --columns: 32px 40px 56px 84px minmax(0, 1fr) 110px 454px;
+    --layout:
+      "number photo code type specs specs status"
+      "number photo time time specs specs status"
+      "note note note note note note note"
+      "checks checks checks checks checks checks actions";
+  }
+}
+
+@container dispatch (520px <= width < 1460px) {
+  .dispatch-pending .dispatch-actions {
+    grid-template-columns: auto auto 1fr 108px 140px;
+  }
+  .dispatch-pending .dispatch-actions .dispatch-standard { grid-column: 4; }
+  .dispatch-pending .dispatch-actions .dispatch-secondary {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+  }
+  .dispatch-pending .dispatch-actions .dispatch-secondary:hover { background: #f1f5f9; }
+}
+
+@container dispatch (width < 520px) {
+  .dispatch-pending tbody > tr { column-gap: 5px; padding: 10px 8px; }
+  .dispatch-pending [data-field="checks"] > div { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dispatch-pending [data-field="checks"] > div > div:last-child:nth-child(3) { grid-column: 1 / -1; }
+  .dispatch-pending [data-field="number"] span { display: none; }
+  .dispatch-pending [data-field="specs"] > div { border: 0; padding: 8px 0 0; }
+}
+
+@container dispatch (width < 1000px) {
+  .dispatch-completed [data-field="operator"]::before {
+    content: "Người điều lệnh: ";
+    color: #64748b;
+  }
+}
+
+.dispatch-selection .dispatch-search { flex: 1 1 170px; max-width: 420px; }
+.dispatch-selection > div:last-child { margin-left: auto; }
+.dispatch-filters .dispatch-pills { padding: 0; }
+
+@container dispatch (width < 1200px) {
+  .dispatch-page .dispatch-queue, .dispatch-queue .dispatch-groups { gap: 6px; }
+
+  .dispatch-toolbar, .dispatch-filters { padding: 6px 8px; gap: 5px; }
+  .dispatch-heading, .dispatch-tools { flex: 1 1 auto; justify-content: space-between; gap: 5px; }
+  .dispatch-heading h1 { font-size: 14px; }
+  .dispatch-tabs { padding: 2px; }
+  .dispatch-tabs button, .dispatch-tools button { font-size: 11px; padding-inline: 7px; gap: 4px; }
+  .dispatch-tabs svg, .dispatch-tools svg { margin-right: 0; }
+  .dispatch-tools > div { padding: 2px 6px; }
+  .dispatch-tools > button:last-child { margin-left: auto; }
+
+  .dispatch-page .dispatch-summary { gap: 4px; }
+  .dispatch-summary > div { padding: 5px 6px; border-radius: 8px; gap: 5px; }
+  .dispatch-summary > div > div:first-child { width: 24px; height: 24px; }
+  .dispatch-summary .font-black { font-size: 13px; }
+  .dispatch-summary .font-black span { color: #64748b; }
+
+  .dispatch-filters .dispatch-pills { gap: 4px; }
+  .dispatch-pills > span { color: #64748b; margin-right: 0; }
+  .dispatch-pills button { height: 25px; padding-inline: 6px; gap: 3px; border-radius: 6px; }
+  .dispatch-pills button span { padding-inline: 4px; }
+  .dispatch-selection { gap: 6px; }
+  .dispatch-selection label { font-size: 11px; }
+  .dispatch-day { padding: 5px 10px; }
+}
+
+@container dispatch (570px <= width < 1080px) {
+  .dispatch-page .dispatch-summary { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .dispatch-summary > div { justify-content: center; text-align: center; }
+  .dispatch-summary .font-semibold span { display: none; }
+}
+@container dispatch (570px <= width < 840px) {
+  .dispatch-summary > div > div:first-child { display: none; }
+}
+
+@container dispatch (590px <= width < 1060px) {
+  .dispatch-pending .dispatch-quantity-label { font-size: 0; }
+  .dispatch-pending .dispatch-quantity-label::after { content: "• "; font-size: 11px; }
+  .dispatch-pending [data-field="specs"] > div { column-gap: 6px; padding-left: 9px; }
+  .dispatch-pending [data-field="checks"] > div > div { min-height: 32px; }
+  .dispatch-pending [data-field="checks"] .flex-col { flex-flow: row wrap; column-gap: 5px; align-items: baseline; }
+  .dispatch-pending [data-field="checks"] .flex-col span { line-height: 14px; }
+}
+
+@container dispatch (560px <= width < 750px) {
+  .dispatch-status > span { display: none; }
+  .dispatch-status button { padding-inline: 5px; }
+  .dispatch-status button span { padding-inline: 3px; }
+}

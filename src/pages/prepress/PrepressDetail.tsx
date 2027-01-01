@@ -1,3 +1,4 @@
+import { useProofingTypes } from "@/hooks/proofing-pages";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useQueryClient } from "@tanstack/react-query";
@@ -100,7 +101,7 @@ import { useProductionOrders } from "@/hooks/use-production";
 import { useAvailableOrderDetailsForProofing, useAuth } from "@/hooks";
 import { useProofingSelection } from "@/hooks/useProofingSelection";
 import { ROLE } from "@/constants";
-import { useDesignTypeList } from "@/hooks/use-design-type";
+import { ProofingLoadNotice } from "./components/ProofingLoadNotice";
 import { DesignTable } from "@/components/proofing/DesignTable";
 import {
   Popover,
@@ -640,7 +641,7 @@ export default function ProofingOrderDetailPage() {
     mutateAsync: updateProofingOrderAsync,
     isPending: isUpdatingInfo,
   } = useUpdateProofingOrder();
-  const { data: paperSizesData } = usePaperSizes();
+  const { data: paperSizesData, ...paperQuery } = usePaperSizes();
   const paperSizes = paperSizesData || [];
   const { mutateAsync: addDesignsMutate, isPending: isAddingDesigns } =
     useAddDesignsToProofingOrder();
@@ -718,7 +719,7 @@ export default function ProofingOrderDetailPage() {
       user?.role === ROLE.DESIGN_LEAD);
 
   // Server-provided design type counts for available order details (used in empty-order filter UI)
-  const { data: designTypesCount = [] } =
+  const { data: designTypesCount = [], ...summaryQuery } =
     useProofingAvailableOrderDetailsDesignTypeSummary(isEmptyOrder);
 
   // Selection state for adding designs (when order is empty)
@@ -758,11 +759,6 @@ export default function ProofingOrderDetailPage() {
 
   // View states
   const [groupByOrder, setGroupByOrder] = useState(false);
-  const [currentPage, setCurrentPage] = useState(1);
-  const [pageInput, setPageInput] = useState<string>("");
-  const itemsPerPage = 10;
-  const tableContainerRef = useRef<HTMLDivElement>(null);
-
   // Inline proofing order configuration state
   const [designQuantities, setDesignQuantities] = useState<
     Record<number, number>
@@ -779,9 +775,7 @@ export default function ProofingOrderDetailPage() {
     order?.materialType?.id ||
     (isEmptyOrder ? (currentMaterialTypeId ?? null) : null);
   // Fetch design types
-  const { data: designTypesData } = useDesignTypeList({
-    status: "active",
-  });
+  const { data: designTypesData, ...typesQuery } = useProofingTypes();
 
   // Get available designs for adding: prioritize order's designType and materialType
   const selectedDesignTypeId =
@@ -842,15 +836,13 @@ export default function ProofingOrderDetailPage() {
     isEmptyOrder && debouncedSearch.trim().length > 0
       ? debouncedSearch.trim()
       : null;
-  const { data: availableDesignsData, isLoading: isLoadingDesigns } =
-    useAvailableOrderDetailsForProofing({
+  const { data: availableDesignsData, isLoading: isLoadingDesigns, ...availableQuery } =
+    useAvailableOrderDetailsForProofing(isEmptyOrder || isAddDesignDialogOpen ? {
       materialTypeId,
       designTypeId: designTypeIdForApi,
       isMetaline: isMetalineForApi,
       designCode: designCodeForApi,
-      pageNumber: 1,
-      pageSize: 50,
-    });
+    } : undefined);
 
   // Get available designs for adding (same material type, exclude already added designs) - for non-empty orders
   const availableDesignsForAdding = useMemo(() => {
@@ -1061,43 +1053,6 @@ export default function ProofingOrderDetailPage() {
     }));
   }, [filteredAndSortedDesigns, groupByOrder]);
 
-  // Pagination from API response (server-side pagination)
-  const totalCount = availableDesignsData?.total ?? 0;
-  const totalPages = availableDesignsData?.totalPages ?? 1;
-
-  // Use designs directly from API (already paginated, then apply client-side filters if needed)
-  const paginatedDesigns = filteredAndSortedDesigns;
-
-  // Reset pagination when filter changes (but not when page changes from API)
-  useEffect(() => {
-    if (isEmptyOrder) {
-      // Only reset if filters changed, not if page changed
-      setCurrentPage(1);
-      setPageInput("1");
-    }
-  }, [
-    isEmptyOrder,
-    currentMaterialTypeId,
-    selectedDesignTypes,
-    selectedMaterialTypes,
-    debouncedSearch,
-    // Note: Don't include currentPage in dependencies to avoid reset loop
-  ]);
-
-  // Sync pageInput with currentPage
-  useEffect(() => {
-    if (isEmptyOrder) {
-      setPageInput(currentPage.toString());
-    }
-  }, [isEmptyOrder, currentPage]);
-
-  // Scroll to top of table when page changes
-  useEffect(() => {
-    if (isEmptyOrder && tableContainerRef.current) {
-      tableContainerRef.current.scrollTop = 0;
-    }
-  }, [isEmptyOrder, currentPage]);
-
   // Sync default quantities when selection changes
   useEffect(() => {
     if (isEmptyOrder) {
@@ -1134,46 +1089,6 @@ export default function ProofingOrderDetailPage() {
 
   const materialTypeName =
     selectedDesigns.length > 0 ? selectedDesigns[0].materialTypeName : "";
-
-  // Pagination handlers
-  const handlePageChange = (newPage: number) => {
-    if (newPage >= 1 && newPage <= totalPages) {
-      setCurrentPage(newPage);
-    }
-  };
-
-  const handlePreviousPage = () => {
-    if (currentPage > 1) {
-      setCurrentPage((prev) => prev - 1);
-    }
-  };
-
-  const handleNextPage = () => {
-    if (currentPage < totalPages) {
-      setCurrentPage((prev) => prev + 1);
-    }
-  };
-
-  const handlePageInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const value = e.target.value;
-    if (value === "") {
-      setPageInput("");
-      return;
-    }
-    const page = parseInt(value, 10);
-    if (!isNaN(page)) {
-      setPageInput(page.toString());
-    }
-  };
-
-  const handlePageInputBlur = () => {
-    const page = parseInt(pageInput, 10);
-    if (!isNaN(page) && page >= 1 && page <= totalPages) {
-      setCurrentPage(page);
-    } else {
-      setPageInput(currentPage.toString());
-    }
-  };
 
   const handleClearFilters = () => {
     setSelectedDesignTypes([]);
@@ -2414,6 +2329,7 @@ export default function ProofingOrderDetailPage() {
   return (
     <div className="relative h-full flex flex-col overflow-hidden bg-background p-4">
       {/* Header */}
+      <ProofingLoadNotice queries={[availableQuery, typesQuery, summaryQuery, paperQuery]} />
       <DetailHeader
         order={order}
         isEmptyOrder={isEmptyOrder}
@@ -2621,6 +2537,8 @@ export default function ProofingOrderDetailPage() {
         isAddDesignDialogOpen={isAddDesignDialogOpen}
         setIsAddDesignDialogOpen={setIsAddDesignDialogOpen}
         availableDesignsForAdding={availableDesignsForAdding}
+        loadingDesigns={isLoadingDesigns}
+        retryDesigns={availableQuery.isError ? () => void availableQuery.refetch() : undefined}
         currentDesignForAdding={currentDesignForAdding}
         addDesignsMutate={addDesignsMutate}
         isAddingDesigns={isAddingDesigns}

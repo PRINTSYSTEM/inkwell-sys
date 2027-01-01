@@ -48,6 +48,8 @@ interface AddDesignToProofingDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   availableDesigns: DesignItem[];
+  loadingDesigns?: boolean;
+  retryDesigns?: () => void;
   materialTypeName?: string;
   currentDesign?: DesignItem | null; // Design hiện tại để so sánh quy cách
   onSubmit: (
@@ -65,6 +67,8 @@ export function AddDesignToProofingDialog({
   open,
   onOpenChange,
   availableDesigns,
+  loadingDesigns,
+  retryDesigns,
   materialTypeName = "",
   currentDesign = null,
   onSubmit,
@@ -359,13 +363,17 @@ export function AddDesignToProofingDialog({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filteredDesigns.length === 0 ? (
+              {loadingDesigns || retryDesigns || filteredDesigns.length === 0 ? (
                 <TableRow>
                   <TableCell
                     colSpan={12}
                     className="text-center text-muted-foreground py-8"
                   >
-                    {currentDesign
+                    {loadingDesigns ? "Đang tải thiết kế…" : retryDesigns ? (
+                      <button type="button" className="text-red-700 underline" onClick={retryDesigns}>
+                        Chưa tải đủ thiết kế. Tải lại
+                      </button>
+                    ) : currentDesign
                       ? `Không có mã hàng nào cùng quy cách với ${currentDesign.materialTypeName} - ${currentDesign.designTypeName}`
                       : "Không có mã hàng nào"}
                   </TableCell>
@@ -607,7 +615,7 @@ export function AddDesignToProofingDialog({
           </Button>
           <Button
             onClick={handleSubmit}
-            disabled={isSubmitting || !hasValidQuantities}
+            disabled={loadingDesigns || !!retryDesigns || isSubmitting || !hasValidQuantities}
             size="sm"
             className="h-9 gap-1.5 min-w-[120px]"
           >

@@ -1,3 +1,4 @@
+import { allProofingRows } from "./proofing-pages";
 // src/hooks/use-die.ts
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -253,11 +254,12 @@ export const useSearchDies = (
   location?: string;
   pageNumber?: number;
   pageSize?: number;
-  }
+  },
+  allPages = false,
 ) => {
   return useQuery<DieResponsePaginate>({
-    queryKey: [dieKeys.all[0], "search", params],
-    queryFn: async () => {
+    queryKey: [dieKeys.all[0], "search", params, allPages],
+    queryFn: async ({ signal }) => {
       // Convert legacy format to DieListParams if needed
       let searchQuery: DieListParams;
       
@@ -310,6 +312,12 @@ export const useSearchDies = (
       }
 
       const normalizedParams = normalizeParams(searchQuery);
+      if (allPages) {
+        const items = await allProofingRows<NonNullable<DieResponsePaginate["items"]>[number]>(
+          API_SUFFIX.DIES, normalizedParams, signal, die => die.id,
+        );
+        return { items, page: 1, size: items.length, total: items.length, totalPages: 1 };
+      }
       const res = await apiRequest.get<DieResponsePaginate>(API_SUFFIX.DIES, {
         params: normalizedParams,
       });
