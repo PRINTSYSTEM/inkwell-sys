@@ -1,20 +1,18 @@
+import { usePagedHistory } from "./PrintHistory";
+import { QueueNotice, useQueuePages } from "./QueuePages";
+import { useVietnamDay } from "./printDates";
 import React, { useMemo, useState, useEffect, useRef, useCallback } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/http";
 import { API_SUFFIX } from "@/apis/util.api";
 import {
-  useKcsProductionOrders,
   useKcsDesignTypeSummary,
   KcsProductionOrderResponse,
-  KcsDesignTypeSummaryResponse,
 } from "@/hooks/use-kcs";
 import { useBulkUpdateProductionOrderItems } from "@/hooks/use-production";
 import { defectRecordKeys } from "@/hooks/use-defect-record";
-import { useAuth } from "@/hooks/use-auth";
 import { useDesignTypeList } from "@/hooks/use-design-type";
-import { useDesign } from "@/hooks/use-design";
 import { checkIsDecalSet } from "@/types/proofing";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -106,26 +104,25 @@ function SafeImage({
   );
 }
 
+const productionId = (order: KcsProductionOrderResponse) => order.productionOrderId;
+
 export default function KCSPage() {
-  const queryClient = useQueryClient();
-  const { user } = useAuth();
 
   // Search and Pagination
   const [searchTerm, setSearchTerm] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 10;
+  const [tab, setTab] = useState<"processing" | "completed">("processing");
+  const completed = tab === "completed";
+  const todayVN = useVietnamDay();
 
   // Debounce search input
   useEffect(() => {
     const handler = setTimeout(() => {
       setDebouncedSearch(searchTerm);
-      setCurrentPage(1);
     }, 400);
     return () => clearTimeout(handler);
   }, [searchTerm]);
 
-  // No tab filtering needed as requested by user - showing all completed proofing orders
 
   // Date filters
   const [dateFilterType, setDateFilterType] = useState<string>("all");
@@ -168,66 +165,33 @@ export default function KCSPage() {
     }
   }, [customFromDate, customToDate]);
 
-  // Date options helpers
-  const dateOptions = useMemo(() => {
-    const today = new Date();
-    const yesterday = new Date();
-    yesterday.setDate(today.getDate() - 1);
-    const twoDaysAgo = new Date();
-    twoDaysAgo.setDate(today.getDate() - 2);
-
-    const pad = (n: number) => String(n).padStart(2, "0");
-    const formatDateLabel = (d: Date) => `${pad(d.getDate())}/${pad(d.getMonth() + 1)}`;
-
-    return {
-      todayLabel: `Hôm nay (${formatDateLabel(today)})`,
-      yesterdayLabel: `Hôm qua (${formatDateLabel(yesterday)})`,
-      twoDaysAgoLabel: `Ngày ${formatDateLabel(twoDaysAgo)}`,
-      twoDaysAgoValue: `${twoDaysAgo.getFullYear()}-${pad(twoDaysAgo.getMonth() + 1)}-${pad(twoDaysAgo.getDate())}`,
-    };
-  }, []);
-
-  // Compute from/to Date parameters based on shortcuts (using local YYYY-MM-DD date strings)
-  const dateParams = useMemo(() => {
-    const toLocalDateString = (d: Date) => {
-      const year = d.getFullYear();
-      const month = String(d.getMonth() + 1).padStart(2, "0");
-      const day = String(d.getDate()).padStart(2, "0");
-      return `${year}-${month}-${day}`;
-    };
-
-    if (dateFilterType === "all") {
-      return { fromDate: undefined, toDate: undefined };
-    }
-    if (dateFilterType === "today") {
-      const dateStr = toLocalDateString(new Date());
-      return { fromDate: dateStr, toDate: dateStr };
-    }
-    if (dateFilterType === "yesterday") {
-      const d = new Date();
-      d.setDate(d.getDate() - 1);
-      const dateStr = toLocalDateString(d);
-      return { fromDate: dateStr, toDate: dateStr };
-    }
-    if (dateFilterType === "two_days_ago") {
-      const d = new Date();
-      d.setDate(d.getDate() - 2);
-      const dateStr = toLocalDateString(d);
-      return { fromDate: dateStr, toDate: dateStr };
-    }
-    if (dateFilterType === "custom" && customFromDate && customToDate) {
-      if (new Date(customFromDate) <= new Date(customToDate)) {
-        return { fromDate: customFromDate, toDate: customToDate };
-      }
-    }
-    return { fromDate: undefined, toDate: undefined };
-  }, [dateFilterType, customFromDate, customToDate]);
-
-  // Fetch summary count of design types (always showing all, not affected by selectedDesignTypeId)
-  const { data: designTypesSummary = [] } = useKcsDesignTypeSummary({
-    proofingCompletedFromDate: dateParams.fromDate,
-    proofingCompletedToDate: dateParams.toDate,
+  const dayAgo = (days: number) => new Date(Date.parse(todayVN) - days * 86400000).toISOString().slice(0, 10);
+  const shortDate = (day: string) => day.slice(5).split("-").reverse().join("/");
+  const dateOptions = {
+    todayLabel: "Hôm nay (" + shortDate(todayVN) + ")",
+    yesterdayLabel: "Hôm qua (" + shortDate(dayAgo(1)) + ")",
+    twoDaysAgoLabel: "Ngày " + shortDate(dayAgo(2)),
+    twoDaysAgoValue: dayAgo(2),
+  };
+  const day = dateFilterType === "today" ? todayVN : dateFilterType === "yesterday" ? dayAgo(1)
+    : dateFilterType === "two_days_ago" ? dayAgo(2) : undefined;
+  const proofDates = {
+    proofingCompletedFromDate: day || (dateFilterType === "custom" ? customFromDate || undefined : undefined),
+    proofingCompletedToDate: day || (dateFilterType === "custom" ? customToDate || undefined : undefined),
+  };
+  const search = debouncedSearch.trim();
+  const designTypeId = selectedDesignTypeId ?? undefined;
+  const history = usePagedHistory<KcsProductionOrderResponse>(completed, search, designTypeId, {
+    key: "kcs-production-orders", url: API_SUFFIX.PRODUCTION_ORDERS_KCS, label: "KCS", tab: "completed",
   });
+  const queue = useQueuePages(["kcs-production-orders"], API_SUFFIX.PRODUCTION_ORDERS_KCS, {
+    tab: "processing", ...proofDates, designTypeId, search: search || undefined,
+  }, productionId, !completed);
+  const summary = useKcsDesignTypeSummary({
+    tab, search: search || undefined,
+    ...(completed ? { fromDate: history.fromDate, toDate: history.toDate } : proofDates),
+  }, !completed || !history.invalid);
+  const designTypesSummary = summary.data;
 
   // Fetch active design types master list
   const { data: designTypesData } = useDesignTypeList({ status: "active" });
@@ -237,45 +201,24 @@ export default function KCSPage() {
       : (designTypesData as any)?.items || [];
   }, [designTypesData]);
 
-  // Query parameters for GET /api/v1/production-orders/kcs
-  const queryParams = useMemo(() => {
-    return {
-      pageNumber: currentPage,
-      pageSize: itemsPerPage,
-      proofingCompletedFromDate: dateParams.fromDate,
-      proofingCompletedToDate: dateParams.toDate,
-      designTypeId: selectedDesignTypeId || undefined,
-      search: debouncedSearch.trim() || undefined,
-      sortColumn: "CreatedAt",
-      sortOrder: "desc",
-    };
-  }, [currentPage, dateParams, selectedDesignTypeId, debouncedSearch]);
-
-  const { data: productionsResp, isLoading } = useKcsProductionOrders(queryParams);
-
-  const productions = useMemo<KcsProductionOrderResponse[]>(() => {
-    return productionsResp?.items || [];
-  }, [productionsResp]);
-
-  const totalCount = productionsResp?.total ?? 0;
-  const totalPages = productionsResp?.totalPages ?? 1;
-
-  // Filter client-side based on tabs if tab parameters are not natively filtered by backend
-  const filteredProductions = useMemo(() => {
-    return productions;
-  }, [productions]);
-
-  // Reset page when filters change
+  const isLoading = completed ? history.query.isLoading : queue.loading;
+  const filteredProductions = completed ? history.query.data?.items ?? [] : queue.items;
+  const totalCount = completed ? history.query.data?.total ?? "–" : queue.total;
   useEffect(() => {
-    setCurrentPage(1);
-  }, [dateFilterType, customFromDate, customToDate, selectedDesignTypeId]);
+    tableContainerRef.current?.scrollTo(0, 0);
+  }, [tab, history.query.data?.page, designTypeId, search, dateFilterType, customFromDate, customToDate]);
+  const refresh = () => {
+    if (completed && history.invalid) return;
+    void (completed ? history.query.refetch() : queue.refresh());
+    void summary.refetch();
+  };
 
   return (
     <div className="h-full flex flex-col overflow-hidden bg-background relative">
-      <div className="flex-1 flex flex-col min-h-0 overflow-hidden px-3 pb-3 pt-0">
+      <div className="flex-1 flex flex-col min-h-0 overflow-y-auto px-3 pb-3 pt-0">
 
         {/* Header section */}
-        <div className="flex items-center justify-between py-3 shrink-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 py-2 shrink-0">
           <div className="flex items-center gap-2">
             <div className="p-1.5 bg-[#93631F]/10 text-[#93631F] rounded-md">
               <ClipboardList className="h-5 w-5" />
@@ -284,13 +227,18 @@ export default function KCSPage() {
               <h1 className="text-md font-bold text-slate-800 dark:text-slate-100">Báo số KCS</h1>
             </div>
           </div>
+          <div className="flex flex-wrap items-center gap-1">
+            <Button size="sm" variant={!completed ? "default" : "outline"} onClick={() => setTab("processing")}>Đang xử lý</Button>
+            <Button size="sm" variant={completed ? "default" : "outline"} onClick={() => setTab("completed")}>Đã hoàn thành</Button>
+            <Button size="sm" variant="outline" onClick={refresh}>Làm mới</Button>
+          </div>
         </div>
 
         {/* Filter bar */}
         <div className="flex flex-col gap-2.5 mb-3 shrink-0 bg-muted/20 p-2.5 rounded-lg border border-border/50">
           {/* ROW 1: Date Filters & Search */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
-            <div className="flex flex-wrap items-center gap-1.5 bg-background dark:bg-muted/10 p-1 rounded-md border border-border/40 w-fit">
+          <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
+            {completed ? history.controls : <div className="flex flex-wrap items-center gap-1.5 bg-background dark:bg-muted/10 p-1 rounded-md border border-border/40 w-fit">
               <span className="text-[10px] uppercase font-bold text-slate-500 dark:text-slate-400 px-2 select-none">
                 Ngày hoàn thành BB:
               </span>
@@ -408,10 +356,10 @@ export default function KCSPage() {
                   </div>
                 )}
               </div>
-            </div>
+            </div>}
 
             {/* Search Input */}
-            <div className="relative min-w-0 w-full lg:max-w-[280px]">
+            <div className="relative min-w-0 w-full sm:max-w-[240px]">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
               <Input
                 placeholder="Tìm theo mã BB hoặc mã hàng..."
@@ -423,7 +371,7 @@ export default function KCSPage() {
           </div>
 
           {/* ROW 3: Design Type Filters & Info */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
+          <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
             <div className="flex flex-wrap items-center gap-1.5 bg-background dark:bg-muted/10 p-1 rounded-md border border-border/40 w-fit">
               <span className="text-[10px] uppercase font-bold text-slate-500 dark:text-slate-400 px-2 select-none">
                 Loại sản phẩm:
@@ -443,8 +391,8 @@ export default function KCSPage() {
                 Tất cả
               </Button>
               {designTypes.map((type: any) => {
-                const summary = designTypesSummary.find((s) => s.designTypeId === type.id);
-                const count = summary ? summary.productionOrderCount : 0;
+                const summary = designTypesSummary?.find((s) => s.designTypeId === type.id);
+                const count = summary?.productionOrderCount ?? (designTypesSummary ? 0 : "–");
                 return (
                   <Button
                     key={type.id}
@@ -475,19 +423,24 @@ export default function KCSPage() {
               })}
             </div>
             <div className="text-xs text-slate-500 font-semibold px-1">
-              Tổng số lệnh hoàn thành bài: <span className="text-slate-800 dark:text-slate-200 font-extrabold text-sm">{totalCount}</span>
+              Tổng số bài: <span className="text-slate-800 dark:text-slate-200 font-extrabold text-sm">{totalCount}</span>
             </div>
           </div>
         </div>
 
-        {/* Main List */}
-        <div ref={tableContainerRef} className="flex-grow overflow-auto border rounded-lg bg-background shadow-inner">
-          {isLoading ? (
+        {completed ? <div className="pb-2 text-xs">{!history.invalid && !history.query.isError && history.navigation}</div>
+          : <QueueNotice queue={queue} />}
+        <div ref={tableContainerRef} className="flex-grow min-h-48 overflow-auto border rounded-lg bg-background shadow-inner">
+          {completed && history.invalid ? (
+            <p role="alert">Ngày bắt đầu phải trước hoặc bằng ngày kết thúc.</p>
+          ) : completed && history.query.isError ? (
+            <p role="alert">Không tải được lịch sử KCS. <button className="underline" onClick={refresh}>Thử lại</button></p>
+          ) : !completed && queue.failed && !queue.items.length ? null : isLoading ? (
             <Table>
               <TableHeader>
                 <TableRow>
                   <TableHead className="w-[120px]">Bình bài</TableHead>
-                  <TableHead className="w-[120px]">Hoàn thành BB</TableHead>
+                  <TableHead className="w-[120px]">{completed ? "Hoàn thành KCS" : "Hoàn thành BB"}</TableHead>
                   <TableHead className="w-[120px]">Loại thiết kế</TableHead>
                   <TableHead>Danh sách mã hàng</TableHead>
                 </TableRow>
@@ -496,11 +449,11 @@ export default function KCSPage() {
                 <TableSkeleton cols={4} rows={4} rowHeight="h-28" />
               </TableBody>
             </Table>
-          ) : filteredProductions.length === 0 ? (
+          ) : completed && !filteredProductions.length ? history.empty : filteredProductions.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-full py-16 gap-3">
               <Factory className="h-12 w-12 text-muted-foreground opacity-60" />
               <p className="text-sm font-medium text-slate-400">
-                Không tìm thấy lệnh sản xuất nào hoàn thành bình bài
+                Không có bài KCS đang xử lý phù hợp với bộ lọc.
               </p>
             </div>
           ) : (
@@ -509,7 +462,7 @@ export default function KCSPage() {
                 <TableRow>
                   <TableHead className="w-[130px] font-bold">Hình Bình Bài</TableHead>
                   <TableHead className="w-[200px] font-bold">Mã BB & Bài In</TableHead>
-                  <TableHead className="w-[130px] font-bold">Hoàn thành BB</TableHead>
+                  <TableHead className="w-[130px] font-bold">{completed ? "Hoàn thành KCS" : "Hoàn thành BB"}</TableHead>
                   <TableHead className="w-[140px] font-bold">Loại thiết kế</TableHead>
                   <TableHead className="font-bold">Danh sách mã hàng (Báo số KCS)</TableHead>
                 </TableRow>
@@ -529,30 +482,6 @@ export default function KCSPage() {
           )}
         </div>
 
-        {/* Pagination */}
-        {totalPages > 1 && (
-          <div className="flex items-center justify-end gap-2 pt-3 shrink-0">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={currentPage <= 1}
-              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-            >
-              Trước
-            </Button>
-            <span className="text-xs font-semibold">
-              Trang {currentPage} / {totalPages}
-            </span>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={currentPage >= totalPages}
-              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-            >
-              Sau
-            </Button>
-          </div>
-        )}
       </div>
 
       {/* ImageViewer Dialog */}
@@ -822,11 +751,9 @@ const KcsItemRow = React.memo(function KcsItemRow({
   onOpenPrintLabel,
   onOpenImageViewer,
 }: KcsItemRowProps) {
-  // Query design detail to get sidesClassification
-  const { data: design } = useDesign(item.designId || null, !!item.designId);
 
   const side = (item as any).side || "both";
-  const isDecalSet = checkIsDecalSet(design || (item as any));
+  const isDecalSet = checkIsDecalSet(item);
   const isBoBoth = isDecalSet && (side === "both" || !side);
 
   const formatQty = (qty: number | undefined | null) => {
@@ -851,28 +778,25 @@ const KcsItemRow = React.memo(function KcsItemRow({
 
   return (
     <div
-      className={`grid grid-cols-[1fr_auto] gap-3 p-2 border rounded-md transition-all items-start shadow-sm border-l-4 ${hasValue
+      className={`flex flex-wrap justify-between gap-3 p-2 border rounded-md transition-all items-start shadow-sm border-l-4 ${hasValue
         ? "bg-emerald-100/90 dark:bg-emerald-900/30 border-emerald-400 dark:border-emerald-800 border-l-emerald-600 dark:border-l-emerald-500 hover:bg-emerald-200/60 dark:hover:bg-emerald-900/40"
         : "bg-slate-50/50 dark:bg-slate-900/10 border-slate-200 dark:border-slate-800 border-l-slate-300 dark:border-l-slate-700 hover:shadow-sm"
         }`}
     >
       {/* Left part: item image & text details */}
-      <div className="flex gap-2 min-w-0">
+      <div className="flex gap-2 flex-[1_1_230px] min-w-0">
         {(() => {
           const rawMain =
             item.designImageUrl ||
             (item as any).imageUrl ||
             (item as any).design?.designImageUrl ||
-            (item as any).design?.imageUrl ||
-            design?.designImageUrl;
+            (item as any).design?.imageUrl;
 
           const rawThumb =
             item.designThumbnailUrl ||
             (item as any).thumbnailUrl ||
             (item as any).design?.designThumbnailUrl ||
-            (item as any).design?.thumbnailUrl ||
-            design?.designThumbnailUrl ||
-            design?.thumbnailUrl;
+            (item as any).design?.thumbnailUrl;
 
           const { thumbUrl, fullUrl } = getThumbnailAndFullUrl(rawMain, rawThumb);
 
@@ -899,7 +823,7 @@ const KcsItemRow = React.memo(function KcsItemRow({
             </div>
           );
         })()}
-        <div className="min-w-0 text-xs leading-normal">
+        <div className="min-w-0 break-words text-xs leading-normal">
           <div className="flex items-center gap-1.5 flex-wrap">
             <p className="text-sm font-black text-slate-900 dark:text-slate-100 truncate" title={item.designName || ""}>
               {item.designName || "—"}
@@ -1420,7 +1344,7 @@ const KcsOrderRow = React.memo(function KcsOrderRow({
 
       {/* Completed date */}
       <TableCell className="align-top py-3 text-xs tabular-nums text-slate-600 dark:text-slate-400">
-        {formatDate(prod.proofingOrderCompletedAt)}
+        {formatDate(prod.kcsCompletedAt ?? prod.proofingOrderCompletedAt)}
       </TableCell>
 
       {/* Design type */}
@@ -1429,7 +1353,7 @@ const KcsOrderRow = React.memo(function KcsOrderRow({
       </TableCell>
 
       {/* Items list / QC details */}
-      <TableCell className="align-top py-3 pl-1">
+      <TableCell className="align-top py-3 pl-1 min-w-[276px]">
         <div className="flex flex-col gap-3">
 
           {/* Action Row at top of list */}

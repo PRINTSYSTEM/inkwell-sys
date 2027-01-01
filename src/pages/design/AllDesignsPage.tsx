@@ -1,5 +1,5 @@
-import { useMemo, useState, useEffect, useRef } from "react";
-import { useDebounce } from "use-debounce";
+import { useDesignWork } from "./useDesignWork";
+import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -15,18 +15,13 @@ import {
 } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { DateRangePicker } from "@/components/forms/DateRangePicker";
-import { DateRange } from "react-day-picker";
 import {
   Search,
   Package,
-  ChevronLeft,
-  ChevronRight,
-  Calendar,
   Plus,
   Eye,
 } from "lucide-react";
-import { useDesigns, useFilters, useUsers, useUpdateDesign, useAuth, useReprintDesign } from "@/hooks";
+import { useFilters, useUsers, useUpdateDesign, useAuth, useReprintDesign } from "@/hooks";
 import { useDesignTypeList } from "@/hooks/use-design-type";
 import {
   Dialog,
@@ -51,7 +46,6 @@ import {
   TableCell,
 } from "@/components/ui/table";
 import { TableSkeleton } from "@/components/ui/skeleton-components";
-import { ENTITY_CONFIG } from "@/config/entities.config";
 import { SortControls, type SortOrder } from "@/components/ui/sort-controls";
 
 type DesignWithSearch = DesignResponse & {
@@ -63,25 +57,12 @@ export default function AllDesignsPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
-  const [currentPage, setCurrentPage] = useState(1);
   const { data: designTypesData } = useDesignTypeList({ status: "active" });
   const designTypes = useMemo(() => {
     return Array.isArray(designTypesData)
       ? designTypesData
       : (designTypesData as any)?.items || [];
   }, [designTypesData]);
-  const [pageInput, setPageInput] = useState<string>("");
-  const [selectedMonth, setSelectedMonth] = useState<number | null>(
-    new Date().getMonth() + 1
-  );
-  const [selectedYear, setSelectedYear] = useState<number | null>(
-    new Date().getFullYear()
-  );
-  const [dateRange, setDateRange] = useState<DateRange | undefined>();
-  const itemsPerPage = 10;
-  const tableContainerRef = useRef<HTMLDivElement>(null);
-
-  // hook filter
   const [filterState, filterActions] = useFilters({
     initialFilters: {},
     initialSearch: "",
@@ -89,128 +70,18 @@ export default function AllDesignsPage() {
       field: "createdAt",
       order: "desc",
     },
-    persistKey: "designs-list",
+    persistKey: "designs-work-list",
   });
 
-  // Debounce search query to reduce API calls
-  const [debouncedSearchQuery] = useDebounce(filterState.searchQuery, 500);
-
-  // gọi React Query lấy list với pagination
-  const useDesignsParams = useMemo(
-    () => ({
-      pageNumber: currentPage,
-      pageSize: itemsPerPage,
-      ...(filterState.filters["status"]?.value
-        ? { status: filterState.filters["status"].value as string }
-        : {}),
-      ...(filterState.filters["designTypeId"]?.value
-        ? { designTypeId: filterState.filters["designTypeId"].value as number }
-        : {}),
-      ...(dateRange?.from
-        ? {
-          startDate: (() => {
-            const d = new Date(dateRange.from);
-            d.setHours(0, 0, 0, 0);
-            return d.toISOString();
-          })(),
-          endDate: (() => {
-            const d = new Date(dateRange.to || dateRange.from);
-            d.setHours(23, 59, 59, 999);
-            return d.toISOString();
-          })(),
-        }
-        : {
-          ...(selectedMonth ? { month: selectedMonth } : {}),
-          ...(selectedYear ? { year: selectedYear } : {}),
-        }),
-      ...(filterState.sortBy
-        ? {
-          sortColumn: filterState.sortBy,
-          sortOrder: filterState.sortOrder,
-        }
-        : {
-          sortColumn: "createdAt",
-          sortOrder: "desc",
-        }),
-      ...(debouncedSearchQuery.trim()
-        ? { search: debouncedSearchQuery.trim() }
-        : {}),
-    }),
-    [
-      currentPage,
-      itemsPerPage,
-      filterState.filters,
-      filterState.sortBy,
-      filterState.sortOrder,
-      dateRange,
-      selectedMonth,
-      selectedYear,
-      debouncedSearchQuery,
-    ]
-  );
-  const { data, isLoading } = useDesigns(useDesignsParams);
-
-  // --- Quick Stats Queries (Khớp với khoảng thời gian / tháng / năm được chọn) ---
-  const todayStr = useMemo(() => {
-    const d = new Date();
-    const year = d.getFullYear();
-    const month = String(d.getMonth() + 1).padStart(2, "0");
-    const day = String(d.getDate()).padStart(2, "0");
-    return `${year}-${month}-${day}`;
-  }, []);
-
-  const { data: todayDesignsData } = useDesigns({
-    pageNumber: 1,
-    pageSize: 1,
-    startDate: `${todayStr}T00:00:00.000Z`,
-    endDate: `${todayStr}T23:59:59.999Z`,
+  const work = useDesignWork(false, filterState.searchQuery, {
+    designTypeId: filterState.filters["designTypeId"]?.value as number | undefined,
+    sortColumn: filterState.sortBy || undefined,
+    sortOrder: filterState.sortOrder,
   });
-  const todayCreatedCount = todayDesignsData?.total ?? 0;
-
-  const dateFilterParams = useMemo(() => {
-    if (dateRange?.from) {
-      const dFrom = new Date(dateRange.from);
-      dFrom.setHours(0, 0, 0, 0);
-      const dTo = new Date(dateRange.to || dateRange.from);
-      dTo.setHours(23, 59, 59, 999);
-      return {
-        startDate: dFrom.toISOString(),
-        endDate: dTo.toISOString(),
-      };
-    }
-    return {
-      ...(selectedMonth ? { month: selectedMonth } : {}),
-      ...(selectedYear ? { year: selectedYear } : {}),
-    };
-  }, [dateRange, selectedMonth, selectedYear]);
-
-  const { data: confirmedData } = useDesigns({
-    pageNumber: 1,
-    pageSize: 500,
-    status: "confirmed_for_printing",
-    ...dateFilterParams,
-  });
-  const confirmedCount = confirmedData?.total ?? 0;
-
-  const confirmedByType = useMemo(() => {
-    const counts: Record<string, number> = {};
-    if (confirmedData?.items) {
-      confirmedData.items.forEach((d) => {
-        const typeName = d.designType?.name || (d as any).designTypeName || "Chưa phân loại";
-        counts[typeName] = (counts[typeName] || 0) + 1;
-      });
-    }
-    return counts;
-  }, [confirmedData]);
-
-  const { data: returnedData } = useDesigns({
-    pageNumber: 1,
-    pageSize: 1,
-    status: "returned",
-    ...dateFilterParams,
-  });
-  const totalReturnedCount = returnedData?.total ?? 0;
-  // -----------------------------
+  const { items: designs, total: totalCount, loading: isLoading, tableContainerRef } = work;
+  const todayCreatedCount = work.stats?.createdToday ?? "–";
+  const totalReturnedCount = work.count("returned");
+  const confirmedCount = work.count("confirmed_for_printing");
 
   // Designers list for assignment
   const { data: designersData } = useUsers({ role: "design", pageSize: 100 });
@@ -221,15 +92,6 @@ export default function AllDesignsPage() {
   const canCreateDesign = user?.role === "admin" || user?.role === "manager" || user?.role === "design" || user?.role === "design_lead";
 
   const { mutate: updateDesign, isPending: updatingDesign } = useUpdateDesign();
-
-  // Memoize designs to prevent dependency warnings
-  const designs = useMemo<DesignResponse[]>(
-    () => data?.items ?? [],
-    [data?.items]
-  );
-
-  const totalCount = data?.total ?? 0;
-  const totalPages = Math.ceil(totalCount / itemsPerPage) || 1;
 
   // Reprint dialog state
   const [reprintDialogOpen, setReprintDialogOpen] = useState(false);
@@ -266,86 +128,8 @@ export default function AllDesignsPage() {
     [designs]
   );
 
-  // Auto-adjust currentPage if it exceeds totalPages
-  // Only adjust when data is actually loaded (not undefined) to avoid resetting during data fetch
-  useEffect(() => {
-    if (data && totalPages > 0 && currentPage > totalPages) {
-      setCurrentPage(1);
-    }
-  }, [totalPages, currentPage, data]);
-
-  // Sync pageInput with currentPage
-  useEffect(() => {
-    setPageInput(currentPage.toString());
-  }, [currentPage]);
-
-  // Scroll to top of table when page changes
-  useEffect(() => {
-    if (tableContainerRef.current) {
-      tableContainerRef.current.scrollTop = 0;
-    }
-  }, [currentPage]);
-
-  // Reset to page 1 when search query changes
-  // Note: handleStatusChange, handleTypeChange, and month/year handlers already call setCurrentPage(1)
-  // This effect only handles search query changes (handleSearchChange doesn't reset page)
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [filterState.searchQuery]);
-
-  // Pagination handlers
-  const handlePageChange = (newPage: number) => {
-    if (newPage >= 1 && newPage <= totalPages) {
-      setCurrentPage(newPage);
-    }
-  };
-
-  const handlePreviousPage = () => {
-    if (currentPage > 1) {
-      setCurrentPage((prev) => prev - 1);
-    }
-  };
-
-  const handleNextPage = () => {
-    if (currentPage < totalPages) {
-      setCurrentPage((prev) => prev + 1);
-    }
-  };
-
-  const handlePageInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const value = e.target.value;
-    if (value === "") {
-      setPageInput("");
-      return;
-    }
-    const page = parseInt(value, 10);
-    if (!isNaN(page)) {
-      setPageInput(page.toString());
-    }
-  };
-
-  const handlePageInputBlur = () => {
-    const page = parseInt(pageInput, 10);
-    if (!isNaN(page) && page >= 1 && page <= totalPages) {
-      setCurrentPage(page);
-    } else {
-      setPageInput(currentPage.toString());
-    }
-  };
-
-  // ====== mapping UI <-> filter state ======
-
   const handleSearchChange = (value: string) => {
     filterActions.setSearch(value);
-  };
-
-  const handleStatusChange = (value: string) => {
-    if (value === "all") {
-      filterActions.removeFilter("status");
-    } else {
-      filterActions.setFilter("status", value, "eq");
-    }
-    setCurrentPage(1);
   };
 
   const handleTypeChange = (value: string) => {
@@ -354,7 +138,6 @@ export default function AllDesignsPage() {
     } else {
       filterActions.setFilter("designTypeId", Number(value), "eq");
     }
-    setCurrentPage(1);
   };
 
   const handleSortColumnChange = (value: string) => {
@@ -364,34 +147,29 @@ export default function AllDesignsPage() {
     } else {
       filterActions.setSort(next, filterState.sortOrder);
     }
-    setCurrentPage(1);
   };
 
   const handleSortOrderChange = (value: SortOrder) => {
     if (!filterState.sortBy) return;
     filterActions.setSort(filterState.sortBy, value);
-    setCurrentPage(1);
   };
 
   // giá trị đang chọn cho Select (đọc từ filterState)
-  const statusFilterValue =
-    (filterState.filters["status"]?.value as string | undefined) ?? "all";
-
   const typeFilterValue =
     (
       filterState.filters["designTypeId"]?.value as number | undefined
     )?.toString() ?? "all";
 
   return (
-    <div className="h-full flex flex-col overflow-hidden bg-background">
+    <div className="h-full flex flex-col overflow-y-auto bg-background">
       {/* Header */}
-      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between mb-4 shrink-0">
+      <div className="flex flex-wrap gap-3 items-center md:justify-between mb-4 shrink-0">
         <div>
           <h1 className="text-2xl font-bold text-foreground">
             Danh sách thiết kế
           </h1>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Tổng số: {totalCount} thiết kế
+            Tổng số: {isLoading ? "…" : totalCount} thiết kế
             {filterState.activeFiltersCount > 0 && (
               <> · {filterState.activeFiltersCount} bộ lọc đang áp dụng</>
             )}
@@ -410,7 +188,7 @@ export default function AllDesignsPage() {
             </span>
           </div>
 
-          {/* Stat 2: Total Returned */}
+          {!work.history && (
           <div className="flex flex-col items-center justify-center min-w-[64px] h-8 px-2 border rounded bg-red-50/20 border-red-200/40 dark:bg-red-950/10 dark:border-red-900/30">
             <span className="text-[8px] font-bold text-red-500 uppercase tracking-wider leading-none whitespace-nowrap">
               Bị trả về
@@ -420,6 +198,8 @@ export default function AllDesignsPage() {
             </span>
           </div>
 
+          )}
+          {work.history && <>
           <div className="h-6 w-[1px] bg-slate-200 dark:bg-slate-800 shrink-0 mx-0.5" />
 
           {/* Stat 3: Total Confirmed */}
@@ -436,7 +216,7 @@ export default function AllDesignsPage() {
 
           {/* 6 Design Types Stats for Confirmed */}
           {designTypes.map((type: any) => {
-            const count = confirmedByType[type.name] || 0;
+            const count = work.stats ? work.stats.confirmedByType[type.id] ?? 0 : "–";
             return (
               <div
                 key={type.id}
@@ -452,6 +232,7 @@ export default function AllDesignsPage() {
               </div>
             );
           })}
+          </>}
         </div>
 
         {canCreateDesign && (
@@ -465,6 +246,7 @@ export default function AllDesignsPage() {
         )}
       </div>
 
+      {work.controls}
       {/* Filters */}
       <Card className="p-3 mb-3 shrink-0">
         <CardContent className="p-0">
@@ -482,15 +264,15 @@ export default function AllDesignsPage() {
 
             {/* Status filter */}
             <Select
-              value={statusFilterValue}
-              onValueChange={handleStatusChange}
+              value={work.status}
+              onValueChange={work.setStatus}
             >
               <SelectTrigger className="h-9 text-sm w-[160px] shrink-0">
                 <SelectValue placeholder="Trạng thái" />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">Tất cả trạng thái</SelectItem>
-                {Object.entries(designStatusLabels).map(([key, label]) => (
+                {Object.entries(designStatusLabels).filter(([key]) => key in designStatusConfig && work.accepts(key)).map(([key, label]) => (
                   <SelectItem key={key} value={key}>
                     {label}
                   </SelectItem>
@@ -513,62 +295,6 @@ export default function AllDesignsPage() {
               </SelectContent>
             </Select>
 
-            {/* Date filter - Expanded space so full range displays */}
-            <DateRangePicker
-              value={dateRange}
-              onValueChange={(range) => {
-                setDateRange(range);
-                setCurrentPage(1);
-              }}
-              placeholder="Chọn khoảng ngày"
-              showClear
-              className="h-9 text-sm flex-1 min-w-[200px] bg-card"
-            />
-
-            {/* Month filter - Full text display without truncation */}
-            <Select
-              value={selectedMonth?.toString() || "all"}
-              onValueChange={(v) => {
-                setSelectedMonth(v === "all" ? null : parseInt(v, 10));
-                setCurrentPage(1);
-              }}
-            >
-              <SelectTrigger className="h-9 text-sm w-[100px] shrink-0">
-                <SelectValue placeholder="Tháng" />
-              </SelectTrigger>
-              <SelectContent className="max-h-[460px]">
-                <SelectItem value="all">Tất cả tháng</SelectItem>
-                {Array.from({ length: 12 }, (_, i) => i + 1).map((month) => (
-                  <SelectItem key={month} value={month.toString()}>
-                    Tháng {month}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-
-            {/* Year filter */}
-            <Select
-              value={selectedYear?.toString() || "all"}
-              onValueChange={(v) => {
-                setSelectedYear(v === "all" ? null : parseInt(v, 10));
-                setCurrentPage(1);
-              }}
-            >
-              <SelectTrigger className="h-9 text-sm w-[75px] shrink-0">
-                <SelectValue placeholder="Năm" />
-              </SelectTrigger>
-              <SelectContent>
-                {Array.from({ length: 5 }, (_, i) => {
-                  const year = new Date().getFullYear() - 3 + i;
-                  return (
-                    <SelectItem key={year} value={year.toString()}>
-                      {year}
-                    </SelectItem>
-                  );
-                })}
-              </SelectContent>
-            </Select>
-
             {/* Sort (server-side) */}
             <div className="shrink-0">
               <SortControls
@@ -578,7 +304,6 @@ export default function AllDesignsPage() {
                 onSortOrderChange={handleSortOrderChange}
                 onClear={() => {
                   filterActions.clearSort();
-                  setCurrentPage(1);
                 }}
                 options={[
                   { value: "createdAt", label: "Ngày tạo" },
@@ -596,8 +321,8 @@ export default function AllDesignsPage() {
       </Card>
 
       {/* Designs Table */}
-      <Card className="flex-1 flex flex-col min-h-0 overflow-hidden">
-        <CardContent className="p-0 flex-1 flex flex-col min-h-0 overflow-hidden">
+      <Card className="flex-1 flex flex-col min-h-48 overflow-hidden">
+        <CardContent className="p-0 flex-1 flex flex-col min-h-48 overflow-hidden">
           <div ref={tableContainerRef} className="overflow-auto flex-1 relative">
             <table className="w-full caption-bottom text-sm">
               <TableHeader className="sticky top-0 bg-background z-10">
@@ -652,6 +377,7 @@ export default function AllDesignsPage() {
                           const rawFull = design.designImageUrl || design.designFileUrl || (design as any).files?.[0]?.fileUrl || rawThumb;
                           const thumbUrl = formatImageUrl(rawThumb);
                           const fullUrl = formatImageUrl(rawFull);
+                          if (!thumbUrl) return <span className="text-muted-foreground" aria-label="Chưa có ảnh">—</span>;
 
                           return (
                             <div
@@ -667,7 +393,7 @@ export default function AllDesignsPage() {
                               }}
                             >
                               <img
-                                src={thumbUrl || "/placeholder.svg"}
+                                src={thumbUrl}
                                 alt={design.designName || "image"}
                                 loading="lazy"
                                 decoding="async"
@@ -773,9 +499,7 @@ export default function AllDesignsPage() {
                       <TableCell className="py-3 min-w-[135px] whitespace-nowrap">
                         <div className="flex items-center gap-1 font-mono text-xs font-semibold whitespace-nowrap">
                           <span>
-                            {design.width
-                              ? `${design.length} x ${design.width} x ${design.height}`
-                              : `${design.length} x ${design.height}`}
+                            {[design.length, design.width, design.height].filter(value => value != null).join(" × ") || "—"}
                           </span>
                         </div>
                       </TableCell>
@@ -810,7 +534,7 @@ export default function AllDesignsPage() {
                     <TableCell colSpan={11} className="text-center py-12">
                       <div className="flex flex-col items-center justify-center text-muted-foreground">
                         <Package className="h-10 w-10 mb-2 opacity-50" />
-                        <p className="text-sm">Không tìm thấy thiết kế nào</p>
+                        {work.empty}
                       </div>
                     </TableCell>
                   </TableRow>
@@ -828,69 +552,7 @@ export default function AllDesignsPage() {
             />
           )}
 
-          {/* Pagination Controls */}
-          {totalCount > 0 && (
-            <div className="flex items-center justify-between px-3 py-2 border-t shrink-0 bg-background">
-              <div className="text-xs text-muted-foreground">
-                Hiển thị{" "}
-                <span className="font-medium text-foreground">
-                  {(currentPage - 1) * itemsPerPage + 1}
-                </span>
-                {" - "}
-                <span className="font-medium text-foreground">
-                  {Math.min(currentPage * itemsPerPage, totalCount)}
-                </span>{" "}
-                trong tổng số{" "}
-                <span className="font-medium text-foreground">
-                  {totalCount}
-                </span>{" "}
-                thiết kế
-              </div>
-              <div className="flex items-center space-x-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-8"
-                  onClick={handlePreviousPage}
-                  disabled={currentPage === 1 || isLoading}
-                >
-                  <ChevronLeft className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Trang trước</span>
-                </Button>
-                <div className="flex items-center space-x-1">
-                  <span className="text-xs text-muted-foreground">Trang</span>
-                  <Input
-                    type="number"
-                    min="1"
-                    max={totalPages}
-                    value={pageInput}
-                    onChange={handlePageInputChange}
-                    onBlur={handlePageInputBlur}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.currentTarget.blur();
-                      }
-                    }}
-                    className="w-14 h-8 text-center text-xs"
-                    disabled={isLoading}
-                  />
-                  <span className="text-xs text-muted-foreground">
-                    / {totalPages}
-                  </span>
-                </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-8"
-                  onClick={handleNextPage}
-                  disabled={currentPage === totalPages || isLoading}
-                >
-                  <span className="hidden sm:inline">Trang sau</span>
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-            </div>
-          )}
+          {work.pagination}
         </CardContent>
       </Card>
       <DesignCreateDialog

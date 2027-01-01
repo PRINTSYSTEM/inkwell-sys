@@ -1,3 +1,7 @@
+import { useDebounce } from "use-debounce";
+import { QueueNotice, useWorkQueue } from "./PrintQueue";
+import { useVietnamDay } from "./printDates";
+import "./ProductionDispatch.css";
 import React, { useState, useMemo, useEffect } from "react";
 import { format } from "date-fns";
 import { vi } from "date-fns/locale";
@@ -59,13 +63,11 @@ import { LazyImage } from "@/components/ui/lazy-image";
 import { formatImageUrl, cn } from "@/lib/utils";
 import { dieLocationLabels } from "@/lib/status-utils";
 import {
-  useDispatchCandidates,
   useDispatchCandidatesSummary,
   useDispatchPrintOrders,
   useConfirmPaperReady,
   useConfirmFluteReady,
   useReturnToProofing,
-  usePrintOrders,
   useUndoDispatchPrintOrder,
 } from "@/hooks/use-print-order";
 import { useDesignTypeList } from "@/hooks/use-design-type";
@@ -148,7 +150,7 @@ export default function ProductionDispatch() {
   const [selectedDateFilter, setSelectedDateFilter] = useState<string>("");
   const [selectedDesignTypeId, setSelectedDesignTypeId] = useState<number | undefined>(undefined);
   const [selectedStatusFilter, setSelectedStatusFilter] = useState<string>("all");
-  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [selection, setSelectedIds] = useState<number[]>([]);
   const [viewingImageUrl, setViewingImageUrl] = useState<string | null>(null);
 
   // State for Read-Only Proofing Detail Modal
@@ -198,27 +200,12 @@ export default function ProductionDispatch() {
   const { data: designTypesData } = useDesignTypeList();
   const designTypes = designTypesData?.items || [];
 
-  const { data: summaryData } = useDispatchCandidatesSummary({
-    search: searchQuery.trim() || undefined,
-  });
-
-  const {
-    data: candidatesData,
-    isLoading,
-    refetch,
-  } = useDispatchCandidates({
-    pageNumber: 1,
-    pageSize: 100,
-    search: searchQuery.trim() || undefined,
-    designTypeId: selectedDesignTypeId,
-  });
-
-  const { data: unfilteredCandidatesData } = useDispatchCandidates({
-    pageNumber: 1,
-    pageSize: 300,
-    search: searchQuery.trim() || undefined,
-    designTypeId: undefined,
-  });
+  const [search] = useDebounce(searchQuery.trim(), 300);
+  const summary = useDispatchCandidatesSummary({ search: search || undefined });
+  const summaryData = summary.data;
+  const candidates = useWorkQueue("dispatch", search);
+  const { items: candidateItems, loading: isLoading, refresh: refetch } = candidates;
+  const selectionBlocked = candidates.incomplete || search !== searchQuery.trim();
 
   const dispatchMutation = useDispatchPrintOrders();
   const receivePlateMutation = useReceivePlate();
@@ -245,7 +232,9 @@ export default function ProductionDispatch() {
   const [isForceDispatching, setIsForceDispatching] = useState(false);
 
   // Global Header Dispatch Date (Mặc định hôm nay YYYY-MM-DD để giảm thao tác)
-  const [dispatchDate, setDispatchDate] = useState<string>(() => format(new Date(), "yyyy-MM-dd"));
+  const today = useVietnamDay();
+  const [manualDispatchDate, setDispatchDate] = useState("");
+  const dispatchDate = manualDispatchDate || today;
 
   // Standard Dispatch Dialog State (cho phép chọn Ngày in dự kiến / Điều lệnh cho ngày khác)
   const [dispatchDialogOpen, setDispatchDialogOpen] = useState(false);
@@ -257,19 +246,10 @@ export default function ProductionDispatch() {
 
   // State & Query for Undo Dispatch Tab (Status = waiting)
   const [undoSearchQuery, setUndoSearchQuery] = useState("");
-  const [undoPage, setUndoPage] = useState(1);
-
-  const {
-    data: waitingPrintOrdersData,
-    isLoading: isLoadingWaiting,
-    refetch: refetchWaiting,
-  } = usePrintOrders({
-    status: "waiting",
-    pageNumber: undoPage,
-    pageSize: 50,
-    search: undoSearchQuery.trim() || undefined,
-    designTypeId: selectedDesignTypeId,
-  });
+  const [undoDate, setUndoDate] = useState("");
+  const [undoSearch] = useDebounce(undoSearchQuery.trim(), 300);
+  const waiting = useWorkQueue("waiting", undoSearch);
+  const { items: waitingItems, loading: isLoadingWaiting, refresh: refetchWaiting } = waiting;
 
   const undoDispatchMutation = useUndoDispatchPrintOrder();
   const [undoTargetItem, setUndoTargetItem] = useState<PrintOrderResponse | null>(null);
@@ -292,7 +272,7 @@ export default function ProductionDispatch() {
     });
   };
 
-  const candidateItems = candidatesData?.items || [];
+
 
   const forceDispatchTargetItems = useMemo(() => {
     return candidateItems.filter((ci) => forceDispatchTargetIds.includes(ci.id));
@@ -329,6 +309,7 @@ export default function ProductionDispatch() {
 
   const handleConfirmDispatch = async () => {
     if (dispatchTargetIds.length === 0) return;
+    if (!canConfirmTargets(dispatchTargetIds)) return;
 
     const schedPrintISO = formatISO(dispatchScheduledDate || dispatchDate);
 
@@ -362,6 +343,7 @@ export default function ProductionDispatch() {
 
   const handleConfirmForceDispatch = async () => {
     if (forceDispatchTargetIds.length === 0) return;
+    if (!canConfirmTargets(forceDispatchTargetIds)) return;
     setIsForceDispatching(true);
 
     try {
@@ -421,7 +403,7 @@ export default function ProductionDispatch() {
   };
 
   const groupedUndoSections = useMemo(() => {
-    const waitingItems = waitingPrintOrdersData?.items || [];
+
     const dateMap = new Map<
       string,
       {
@@ -452,7 +434,7 @@ export default function ProductionDispatch() {
     });
 
     // Sort dates (Today first, then descending by date, "Chưa xác định ngày" last)
-    const todayLabel = format(new Date(), "dd/MM/yyyy", { locale: vi });
+    const todayLabel = today.split("-").reverse().join("/");
 
     let result = Array.from(dateMap.values()).sort((a, b) => {
       if (a.dateKey === todayLabel) return -1;
@@ -474,17 +456,8 @@ export default function ProductionDispatch() {
       });
     });
 
-    if (selectedDateFilter) {
-      try {
-        const targetDateKey = format(new Date(selectedDateFilter), "dd/MM/yyyy");
-        result = result.filter((s) => s.dateKey === targetDateKey);
-      } catch {
-        // ignore
-      }
-    }
-
-    return result;
-  }, [waitingPrintOrdersData?.items, selectedDateFilter]);
+    return undoDate ? result.filter(group => group.dateKey === undoDate.split("-").reverse().join("/")) : result;
+  }, [waitingItems, undoDate, today]);
 
   const handleOpenReturnToProofing = (item: PrintOrderResponse) => {
     setReturnToProofingItem(item);
@@ -756,7 +729,7 @@ export default function ProductionDispatch() {
     });
 
     // 1. Sort date sections (Today first, then descending by timestamp, "Chưa xác định ngày" last)
-    const todayLabel = format(new Date(), "dd/MM/yyyy", { locale: vi });
+    const todayLabel = today.split("-").reverse().join("/");
 
     let result = Array.from(dateMap.values()).sort((a, b) => {
       if (a.dateLabel === todayLabel) return -1;
@@ -778,29 +751,40 @@ export default function ProductionDispatch() {
       });
     });
 
-    if (selectedDateFilter) {
-      try {
-        const targetDateKey = format(new Date(selectedDateFilter), "dd/MM/yyyy");
-        result = result.filter((g) => g.dateLabel === targetDateKey);
-      } catch {
-        // ignore
-      }
+    return selectedDateFilter
+      ? result.filter(group => group.dateLabel === selectedDateFilter.split("-").reverse().join("/"))
+      : result;
+  }, [filteredItems, selectedDateFilter, today]);
+
+  // Select from exactly the same groups as the visible rows, including the day filter.
+  const visibleItems = useMemo(() => groupedByDate.flatMap(group => group.items), [groupedByDate]);
+  const selectedIds = useMemo(() => {
+    const visible = new Set(visibleItems.map(item => item.id));
+    return selection.filter(id => visible.has(id));
+  }, [selection, visibleItems]);
+  const canConfirmTargets = (ids: number[]) => {
+    const visible = new Set(visibleItems.map(item => item.id));
+    if ((ids.length > 1 && selectionBlocked) || ids.some(id => !visible.has(id))) {
+      toast.error("Danh sách đang cập nhật hoặc đã thay đổi. Vui lòng kiểm tra lại các bài đã chọn.");
+      return false;
     }
+    return true;
+  };
+  const eligibleItemIds = useMemo(() => visibleItems
+    .filter(item => getItemReadiness(item).isEligible)
+    .map(item => item.id),
+    [visibleItems, checkedKemMap, checkedKhuonMap, checkedGiayMap, checkedFluteMap]);
 
-    return result;
-  }, [filteredItems, checkedKemMap, checkedKhuonMap, checkedGiayMap, checkedFluteMap, selectedDateFilter]);
-
-  const eligibleItemIds = useMemo(() => {
-    return filteredItems
-      .filter((item) => getItemReadiness(item).isEligible)
-      .map((item) => item.id);
-  }, [filteredItems, checkedKemMap, checkedKhuonMap, checkedGiayMap, checkedFluteMap]);
+  useEffect(() => {
+    setSelectedIds([]);
+  }, [searchQuery, selectedDateFilter, selectedStatusFilter, selectedDesignTypeId]);
 
   const isAllEligibleSelected =
     eligibleItemIds.length > 0 &&
     eligibleItemIds.every((id) => selectedIds.includes(id));
 
   const handleToggleSelectAllEligible = () => {
+    if (selectionBlocked) return;
     if (isAllEligibleSelected) {
       setSelectedIds((prev) => prev.filter((id) => !eligibleItemIds.includes(id)));
     } else {
@@ -832,7 +816,7 @@ export default function ProductionDispatch() {
   }, [selectedIds, candidateItems, checkedKemMap, checkedKhuonMap, checkedGiayMap, checkedFluteMap]);
 
   const handleDispatchSelected = () => {
-    if (selectedIds.length === 0) return;
+    if (selectionBlocked || selectedIds.length === 0) return;
 
     if (isAnySelectedUneligible) {
       handleOpenForceDispatchModal(selectedIds);
@@ -856,17 +840,17 @@ export default function ProductionDispatch() {
   const missingGiayPct = totalCount > 0 ? ((missingGiayCount / totalCount) * 100).toFixed(1) : "0";
   const missingFlutePct = totalCount > 0 ? ((missingFluteCount / totalCount) * 100).toFixed(1) : "0";
 
-  const waitingCount = waitingPrintOrdersData?.totalCount ?? waitingPrintOrdersData?.items?.length ?? 0;
+  const waitingCount = waiting.total;
 
   return (
-    <div className="space-y-3 p-4 max-w-[1700px] mx-auto pb-16 font-sans bg-slate-50/50 min-h-screen text-xs">
+    <div className="dispatch-page space-y-1.5 xl:space-y-3 px-2 pt-2 xl:px-4 xl:pt-4 max-w-[1700px] mx-auto pb-16 font-sans bg-slate-50/50 min-h-screen text-xs">
       {/* Compact Page Header Bar with Main Tab Switcher */}
-      <div className="flex items-center justify-between gap-3 bg-white p-3 px-4 rounded-xl border border-slate-200 shadow-2xs">
-        <div className="flex items-center gap-3">
-          <h1 className="text-base font-bold text-slate-900">Điều Lệnh Sản Xuất</h1>
+      <div className="dispatch-toolbar flex flex-wrap items-center justify-between gap-3 bg-white p-3 px-4 rounded-xl border border-slate-200 shadow-2xs">
+        <div className="dispatch-heading flex flex-wrap items-center gap-3 min-w-0">
+          <h1 className="shrink-0 text-base font-bold text-slate-900">Điều Lệnh Sản Xuất</h1>
 
           {/* Navigation Tabs: Bài chờ điều lệnh vs Hủy điều lệnh */}
-          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200 ml-2">
+          <div className="dispatch-tabs flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200 max-w-full">
             <Button
               variant="ghost"
               size="sm"
@@ -899,7 +883,7 @@ export default function ProductionDispatch() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="dispatch-tools flex flex-wrap items-center gap-2">
           {mainTab === "candidates" && (
             <div className="flex items-center gap-1.5 bg-amber-50/90 px-2.5 py-1 rounded-lg border border-amber-200 shadow-2xs">
               <Calendar className="h-3.5 w-3.5 text-amber-700 shrink-0" />
@@ -907,7 +891,7 @@ export default function ProductionDispatch() {
               <div className="w-36 h-7 bg-white rounded-md border border-amber-300 overflow-hidden flex items-center px-1">
                 <DatePicker
                   value={dispatchDate}
-                  onChange={(val) => setDispatchDate(val || format(new Date(), "yyyy-MM-dd"))}
+                  onChange={(val) => setDispatchDate(val || "")}
                   allowClear={false}
                   className="w-full h-6 text-xs font-medium"
                 />
@@ -919,6 +903,7 @@ export default function ProductionDispatch() {
             variant="outline"
             size="sm"
             onClick={() => {
+              void summary.refetch();
               refetch();
               refetchWaiting();
             }}
@@ -930,7 +915,7 @@ export default function ProductionDispatch() {
           {mainTab === "candidates" && (
             <Button
               onClick={handleDispatchSelected}
-              disabled={selectedIds.length === 0 || dispatchMutation.isPending}
+              disabled={selectionBlocked || selectedIds.length === 0 || dispatchMutation.isPending}
               title={
                 selectedIds.length === 0
                   ? "Vui lòng chọn ít nhất 1 bài để điều lệnh"
@@ -962,9 +947,9 @@ export default function ProductionDispatch() {
 
       {/* Main Content Area: Grouped strictly by Imposition Date & Design Type */}
       {mainTab === "candidates" && (
-        <div className="space-y-3">
+        <div className="dispatch-queue flex flex-col gap-3">
           {/* Top 6 Compact Mini Stat Cards */}
-          <div className="grid grid-cols-2 md:grid-cols-6 gap-2">
+          <div className="grid dispatch-summary gap-2">
             <div className="bg-white p-2.5 px-3 rounded-xl border border-slate-200 shadow-2xs flex items-center gap-2.5">
               <div className="h-8 w-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
                 <Layers className="h-4 w-4" />
@@ -1006,7 +991,7 @@ export default function ProductionDispatch() {
                 <Box className="h-4 w-4" />
               </div>
               <div>
-                <div className="text-[10px] font-semibold text-slate-500 leading-tight">Thiếu khuôn (khâu sau)</div>
+                <div className="text-[10px] font-semibold text-slate-500 leading-tight">Thiếu khuôn<span> (khâu sau)</span></div>
                 <div className="text-sm font-black text-slate-900 leading-none mt-0.5">
                   {missingKhuonCount} <span className="text-[10px] font-normal text-slate-400">({missingKhuonPct}%)</span>
                 </div>
@@ -1030,7 +1015,7 @@ export default function ProductionDispatch() {
                 <Package className="h-4 w-4" />
               </div>
               <div>
-                <div className="text-[10px] font-semibold text-slate-500 leading-tight">Thiếu sóng (khâu sau)</div>
+                <div className="text-[10px] font-semibold text-slate-500 leading-tight">Thiếu sóng<span> (khâu sau)</span></div>
                 <div className="text-sm font-black text-slate-900 leading-none mt-0.5">
                   {missingFluteCount} <span className="text-[10px] font-normal text-slate-400">({missingFlutePct}%)</span>
                 </div>
@@ -1038,96 +1023,66 @@ export default function ProductionDispatch() {
             </div>
           </div>
 
-      {/* Redesigned Clean 2-Row Filter Toolbar */}
-      <div className="bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs space-y-2.5">
-        {/* Row 1: Design Types (Left) + Date Picker & Search Bar (Right) */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-2.5">
-          {/* Left: Design Type Pills */}
-          <div className="flex items-center gap-1.5 overflow-x-auto">
-            <span className="text-[10px] font-extrabold uppercase text-slate-400 shrink-0 mr-1">
-              Loại bài:
-            </span>
-            <Button
-              variant={selectedDesignTypeId === undefined ? "default" : "outline"}
-              size="sm"
-              onClick={() => setSelectedDesignTypeId(undefined)}
-              className={cn(
-                "h-7 text-[11px] font-bold rounded-lg px-2.5 py-0 cursor-pointer shrink-0",
-                selectedDesignTypeId === undefined
-                  ? "bg-[#93631F] hover:bg-[#7a521a] text-white shadow-2xs"
-                  : "text-slate-600 border-slate-200 hover:bg-slate-50"
-              )}
-            >
-              Tất cả ({totalCount})
-            </Button>
-            {summaryData?.byDesignType && summaryData.byDesignType.length > 0 ? (
-              summaryData.byDesignType.map((dt) => (
+      <div className="dispatch-filters flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-2">
+        <div role="group" aria-label="Loại bài" className="dispatch-pills flex items-center gap-1.5 flex-wrap">
+          <span className="text-[10px] font-extrabold uppercase text-slate-400 shrink-0 mr-1">
+            Loại bài:
+          </span>
+          <Button
+            variant={selectedDesignTypeId === undefined ? "default" : "outline"}
+            size="sm"
+            onClick={() => setSelectedDesignTypeId(undefined)}
+            className={cn(
+              "h-7 text-[11px] font-bold rounded-lg px-2.5 py-0 cursor-pointer shrink-0",
+              selectedDesignTypeId === undefined
+                ? "bg-[#93631F] hover:bg-[#7a521a] text-white shadow-2xs"
+                : "text-slate-600 border-slate-200 hover:bg-slate-50"
+            )}
+          >
+            Tất cả ({totalCount})
+          </Button>
+          {summaryData?.byDesignType && summaryData.byDesignType.length > 0 ? (
+            summaryData.byDesignType.map((dt) => (
+              <Button
+                key={dt.designTypeId}
+                variant={selectedDesignTypeId === dt.designTypeId ? "default" : "outline"}
+                size="sm"
+                onClick={() => setSelectedDesignTypeId(dt.designTypeId)}
+                className={cn(
+                  "h-7 text-[11px] font-semibold rounded-lg px-2.5 py-0 cursor-pointer shrink-0",
+                  selectedDesignTypeId === dt.designTypeId
+                    ? "bg-[#93631F] hover:bg-[#7a521a] text-white shadow-2xs"
+                    : "text-slate-600 border-slate-200 hover:bg-slate-50"
+                )}
+              >
+                {dt.name} ({dt.count})
+              </Button>
+            ))
+          ) : (
+            designTypes.map((dt) => {
+              const count = candidateItems.filter(
+                (item) => (item.designTypeId || item.productionOrder?.designType?.id) === dt.id
+              ).length;
+              return (
                 <Button
-                  key={dt.designTypeId}
-                  variant={selectedDesignTypeId === dt.designTypeId ? "default" : "outline"}
+                  key={dt.id}
+                  variant={selectedDesignTypeId === dt.id ? "default" : "outline"}
                   size="sm"
-                  onClick={() => setSelectedDesignTypeId(dt.designTypeId)}
+                  onClick={() => setSelectedDesignTypeId(dt.id)}
                   className={cn(
                     "h-7 text-[11px] font-semibold rounded-lg px-2.5 py-0 cursor-pointer shrink-0",
-                    selectedDesignTypeId === dt.designTypeId
+                    selectedDesignTypeId === dt.id
                       ? "bg-[#93631F] hover:bg-[#7a521a] text-white shadow-2xs"
                       : "text-slate-600 border-slate-200 hover:bg-slate-50"
                   )}
                 >
-                  {dt.name} ({dt.count})
+                  {dt.name} ({count})
                 </Button>
-              ))
-            ) : (
-              designTypes.map((dt) => {
-                const count = (unfilteredCandidatesData?.items || candidateItems).filter(
-                  (item) => (item.designTypeId || item.productionOrder?.designType?.id) === dt.id
-                ).length;
-                return (
-                  <Button
-                    key={dt.id}
-                    variant={selectedDesignTypeId === dt.id ? "default" : "outline"}
-                    size="sm"
-                    onClick={() => setSelectedDesignTypeId(dt.id)}
-                    className={cn(
-                      "h-7 text-[11px] font-semibold rounded-lg px-2.5 py-0 cursor-pointer shrink-0",
-                      selectedDesignTypeId === dt.id
-                        ? "bg-[#93631F] hover:bg-[#7a521a] text-white shadow-2xs"
-                        : "text-slate-600 border-slate-200 hover:bg-slate-50"
-                    )}
-                  >
-                    {dt.name} ({count})
-                  </Button>
-                );
-              })
-            )}
-          </div>
-
-          {/* Right: Date Picker & Search Box */}
-          <div className="flex items-center gap-2 shrink-0">
-            <div className="w-36 h-7 bg-white rounded-lg border border-slate-200 flex items-center px-1.5 shadow-2xs">
-              <DatePicker
-                value={selectedDateFilter}
-                onChange={(val) => setSelectedDateFilter(val)}
-                allowClear
-                placeholder="Lọc ngày..."
-                className="w-full h-6 text-[11px]"
-              />
-            </div>
-
-            <div className="relative w-56 shrink-0">
-              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
-              <Input
-                placeholder="Tìm mã bài, tên bài, chất liệu..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="pl-8 h-7 text-[11px] rounded-lg border-slate-200 bg-white"
-              />
-            </div>
-          </div>
+              );
+            })
+          )}
         </div>
-
-        {/* Row 2: Status Filters (Trạng thái) */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pt-0.5">
+        <div role="group" aria-label="Trạng thái" className="dispatch-pills dispatch-status flex items-center gap-1.5 flex-wrap">
           <span className="text-[10px] font-extrabold uppercase text-slate-400 shrink-0 mr-1">
             Trạng thái:
           </span>
@@ -1230,43 +1185,61 @@ export default function ProductionDispatch() {
             </span>
           </Button>
         </div>
-      </div>
-
-      {/* Main Action Bar for All Eligible */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-2xs p-2 px-3 flex items-center justify-between text-xs text-slate-700">
-        <div className="flex items-center gap-2.5">
-          <Checkbox
-            id="select-all-eligible"
-            checked={isAllEligibleSelected}
-            onCheckedChange={handleToggleSelectAllEligible}
-            className="h-3.5 w-3.5 text-[#93631F]"
-          />
-          <label htmlFor="select-all-eligible" className="cursor-pointer font-bold text-slate-800 flex items-center gap-1 text-xs">
-            <span>Chọn tất cả bài đủ điều kiện</span>
-            <Badge className="bg-amber-100 text-amber-900 border-amber-200 font-extrabold text-[10px] px-1.5 py-0 ml-1">
-              {eligibleItemIds.length}
-            </Badge>
-          </label>
+        <div className="dispatch-selection flex flex-wrap items-center gap-2 w-full border-t border-slate-100 pt-1.5">
+          <div className="w-36 h-7 bg-white rounded-lg border border-slate-200 flex items-center px-1.5 shadow-2xs">
+            <DatePicker
+              value={selectedDateFilter}
+              onChange={(val) => setSelectedDateFilter(val)}
+              allowClear
+              placeholder="Lọc ngày..."
+              className="w-full h-6 text-[11px]"
+            />
+          </div>
+          <div className="dispatch-search relative w-56 max-w-full">
+            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+            <Input
+              placeholder="Tìm mã bài, mã thiết kế..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="pl-8 h-7 text-[11px] rounded-lg border-slate-200 bg-white"
+            />
+          </div>
+          <div className="flex items-center gap-2.5">
+            <Checkbox
+              id="select-all-eligible"
+              disabled={selectionBlocked || eligibleItemIds.length === 0}
+              checked={isAllEligibleSelected}
+              onCheckedChange={handleToggleSelectAllEligible}
+              className="h-3.5 w-3.5 text-[#93631F]"
+            />
+            <label htmlFor="select-all-eligible" className="cursor-pointer font-bold text-slate-800 flex items-center gap-1 text-xs">
+              <span>Chọn tất cả bài đủ điều kiện</span>
+              <Badge className="bg-amber-100 text-amber-900 border-amber-200 font-extrabold text-[10px] px-1.5 py-0 ml-1">
+                {eligibleItemIds.length}
+              </Badge>
+            </label>
+          </div>
         </div>
       </div>
 
       {/* Main Content Area: Grouped strictly by Imposition Date & Design Type */}
+      <QueueNotice queue={candidates} />
       {isLoading ? (
         <div className="bg-white rounded-xl border border-slate-200 py-12 text-center">
           <Loader2 className="h-6 w-6 text-[#93631F] animate-spin mx-auto mb-2" />
           <p className="text-xs text-slate-500 font-medium">Đang tải danh sách bài chờ điều lệnh...</p>
         </div>
-      ) : filteredItems.length === 0 ? (
+      ) : groupedByDate.length === 0 ? candidates.incomplete ? null : (
         <div className="bg-white rounded-xl border border-slate-200 py-12 text-center text-slate-500">
           <CheckCircle2 className="h-10 w-10 text-emerald-500 mx-auto mb-2 opacity-80" />
           <h3 className="font-bold text-slate-800 text-xs mb-1">Không có bài nào phù hợp với bộ lọc</h3>
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="dispatch-groups flex flex-col gap-3">
           {groupedByDate.map((group) => (
             <div key={group.dateLabel} className="bg-white rounded-xl border border-slate-200 shadow-2xs overflow-hidden">
               {/* Date Group Header */}
-              <div className="p-2 px-3.5 bg-amber-50/70 border-b border-amber-200/80 flex items-center justify-between font-bold text-xs text-amber-900">
+              <div className="dispatch-day p-2 px-3.5 bg-amber-50/70 border-b border-amber-200/80 flex items-center justify-between font-bold text-xs text-amber-900">
                 <div className="flex items-center gap-2">
                   <Calendar className="h-4 w-4 text-[#93631F]" />
                   <span>Ngày bình bài: <strong>{group.dateLabel}</strong></span>
@@ -1278,7 +1251,7 @@ export default function ProductionDispatch() {
 
               {/* Table for this Date Group */}
               <div className="overflow-x-auto">
-                <Table>
+                <Table className="dispatch-pending">
                   <TableHeader>
                     <TableRow className="bg-slate-50 hover:bg-slate-50 border-b border-slate-200 text-[10.5px] font-bold text-slate-600 uppercase">
                       <TableHead className="w-10 text-center py-2 px-1">#</TableHead>
@@ -1323,18 +1296,18 @@ export default function ProductionDispatch() {
                           key={item.id}
                           onClick={() => handleToggleSelect(item.id)}
                           className={cn(
-                            "cursor-pointer transition-colors border-b border-slate-100",
+                            "cursor-pointer transition-colors border-b border-slate-300",
                             isReturned
                               ? isSelected
                                 ? "bg-rose-100/90 hover:bg-rose-100 border-l-4 border-l-rose-600"
                                 : "bg-rose-50/70 hover:bg-rose-100/60 border-l-4 border-l-rose-500"
                               : isSelected
-                                ? "bg-amber-50/40 hover:bg-amber-50/70"
-                                : "hover:bg-slate-50/70"
+                                ? "bg-amber-50 hover:bg-amber-100/70"
+                                : "dispatch-regular"
                           )}
                         >
                           {/* # and Checkbox */}
-                          <TableCell className="text-center py-1.5 px-2">
+                          <TableCell data-field="number" className="text-center py-1.5 px-2">
                             <div className="flex items-center justify-center gap-1.5">
                               <span className="text-[11px] font-medium text-slate-400">{index + 1}</span>
                               <Checkbox
@@ -1347,7 +1320,7 @@ export default function ProductionDispatch() {
                           </TableCell>
 
                           {/* Mã bài - Opens Read-Only Proofing Detail Modal */}
-                          <TableCell className="py-1.5 px-2">
+                          <TableCell data-field="code" className="py-1.5 px-2">
                             <span
                               className="font-mono text-xs font-bold text-blue-600 hover:underline cursor-pointer"
                               onClick={(e) => {
@@ -1361,7 +1334,7 @@ export default function ProductionDispatch() {
                           </TableCell>
 
                           {/* Thumbnail */}
-                          <TableCell className="text-center py-1.5 px-1">
+                          <TableCell data-field="photo" className="text-center py-1.5 px-1">
                             <div
                               className="h-8 w-8 bg-slate-100 rounded-md border border-slate-200 mx-auto overflow-hidden relative cursor-pointer"
                               onClick={(e) => {
@@ -1385,7 +1358,7 @@ export default function ProductionDispatch() {
                           </TableCell>
 
                           {/* Loại bài Pill */}
-                          <TableCell className="py-1.5 px-2">
+                          <TableCell data-field="type" className="py-1.5 px-2">
                             <Badge
                               variant="outline"
                               className={cn("text-[10px] font-semibold px-2 py-0 rounded-full border", getDesignTypePillStyle(designTypeCode))}
@@ -1395,7 +1368,7 @@ export default function ProductionDispatch() {
                           </TableCell>
 
                           {/* Chất liệu & Quy cách */}
-                          <TableCell className="py-2 px-2">
+                          <TableCell data-field="specs" className="py-2 px-2">
                             <div className="flex flex-col text-slate-900 leading-tight gap-0.5">
                               <span className="font-extrabold text-xs text-slate-900 truncate" title={materialName}>
                                 {materialName}{basisWeight ? ` ${basisWeight}g` : ""}
@@ -1404,14 +1377,14 @@ export default function ProductionDispatch() {
                                 Khổ: <strong className="text-slate-800 font-mono">{paperSizeName}</strong> • {itemCount} mã hàng
                               </span>
                               <span className="text-[11px] font-semibold text-slate-600">
-                                Số giấy in: <strong className="text-amber-900 font-bold font-mono">{totalQty.toLocaleString("vi-VN")} tờ</strong>
+                                <span className="dispatch-quantity-label">Số giấy in: </span><strong className="text-amber-900 font-bold font-mono">{totalQty.toLocaleString("vi-VN")} tờ</strong>
                               </span>
                             </div>
                           </TableCell>
 
                           {/* 3 Condition Cards: Kẽm, Khuôn, Giấy */}
-                          <TableCell className="py-1.5 px-2" onClick={(e) => e.stopPropagation()}>
-                            <div className="flex items-center gap-1.5">
+                          <TableCell data-field="checks" className="py-1.5 px-2" onClick={(e) => e.stopPropagation()}>
+                            <div className="flex flex-wrap items-center gap-1.5">
                               {/* 1. Card Kẽm */}
                               <Popover>
                                 <PopoverTrigger asChild>
@@ -1679,7 +1652,7 @@ export default function ProductionDispatch() {
                           </TableCell>
 
                           {/* Trạng thái Badge */}
-                          <TableCell className="py-1.5 px-2">
+                          <TableCell data-field="status" className="py-1.5 px-2">
                             <div className="flex flex-col items-start leading-tight">
                               {readiness.isEligible ? (
                                 <>
@@ -1691,28 +1664,28 @@ export default function ProductionDispatch() {
                               ) : readiness.missingReason === "missing_kem" ? (
                                 <>
                                   <Badge className="bg-amber-50 text-amber-700 border-amber-200 font-bold text-[10px] px-1.5 py-0 rounded-md flex items-center gap-1">
-                                    📍 Thiếu kẽm
+                                    <span className="dispatch-pin">📍</span> Thiếu kẽm
                                   </Badge>
                                   <span className="text-[9.5px] text-amber-600 font-medium mt-0.5">Chưa có kẽm</span>
                                 </>
                               ) : readiness.missingReason === "missing_khuon" ? (
                                 <>
                                   <Badge className="bg-orange-50 text-orange-700 border-orange-200 font-bold text-[10px] px-1.5 py-0 rounded-md flex items-center gap-1">
-                                    📍 Thiếu khuôn
+                                    <span className="dispatch-pin">📍</span> Thiếu khuôn
                                   </Badge>
                                   <span className="text-[9.5px] text-orange-600 font-medium mt-0.5">Thiếu 1 cái</span>
                                 </>
                               ) : readiness.missingReason === "missing_flute" ? (
                                 <>
                                   <Badge className="bg-purple-50 text-purple-700 border-purple-200 font-bold text-[10px] px-1.5 py-0 rounded-md flex items-center gap-1">
-                                    📍 Thiếu sóng
+                                    <span className="dispatch-pin">📍</span> Thiếu sóng
                                   </Badge>
                                   <span className="text-[9.5px] text-purple-600 font-medium mt-0.5">Chưa xác nhận sóng</span>
                                 </>
                               ) : (
                                 <>
                                   <Badge className="bg-red-50 text-red-700 border-red-200 font-bold text-[10px] px-1.5 py-0 rounded-md flex items-center gap-1">
-                                    📍 Thiếu giấy
+                                    <span className="dispatch-pin">📍</span> Thiếu giấy
                                   </Badge>
                                   <span className="text-[9.5px] text-red-600 font-medium mt-0.5">Thiếu số lượng</span>
                                 </>
@@ -1721,7 +1694,7 @@ export default function ProductionDispatch() {
                           </TableCell>
 
                           {/* Thời gian bình bài */}
-                          <TableCell className="py-1.5 px-2">
+                          <TableCell data-field="time" className="py-1.5 px-2">
                             {(() => {
                               const prepressTime = formatDateTime(
                                 item.productionOrder?.proofingOrder?.completedAt ||
@@ -1740,7 +1713,7 @@ export default function ProductionDispatch() {
                           </TableCell>
 
                           {/* Ghi chú */}
-                          <TableCell className="py-1.5 px-2" onClick={(e) => e.stopPropagation()}>
+                          <TableCell data-field="note" data-empty={!isReturned && !generalNotes} className="py-1.5 px-2" onClick={(e) => e.stopPropagation()}>
                             {isReturned ? (
                               <div className="bg-rose-100/80 border border-rose-200/90 rounded-lg p-2 text-[11px] leading-tight space-y-1">
                                 <div className="flex items-center justify-between text-rose-800 font-bold text-[10px]">
@@ -1760,7 +1733,7 @@ export default function ProductionDispatch() {
                               </div>
                             ) : generalNotes ? (
                               <div className="text-[11px] text-slate-700 line-clamp-2 italic" title={generalNotes}>
-                                {generalNotes}
+                                <strong className="dispatch-note-label">Ghi chú: </strong>{generalNotes}
                               </div>
                             ) : (
                               <span className="text-[11px] text-slate-400 italic">—</span>
@@ -1768,13 +1741,13 @@ export default function ProductionDispatch() {
                           </TableCell>
 
                           {/* Thao tác Buttons: 2x2 grid layout */}
-                          <TableCell className="text-center py-1.5 px-2" onClick={(e) => e.stopPropagation()}>
-                            <div className="grid grid-cols-2 gap-1.5 w-[210px] mx-auto">
+                          <TableCell data-field="actions" className="text-center py-1.5 px-2" onClick={(e) => e.stopPropagation()}>
+                            <div data-eligible={readiness.isEligible} className="dispatch-actions grid grid-cols-2 gap-1.5 w-[210px] max-w-full mx-auto">
                               <Button
                                 variant="outline"
                                 size="sm"
                                 onClick={() => handleOpenHistory(item)}
-                                className="h-7 text-[10.5px] font-semibold text-slate-700 border-slate-200 hover:bg-slate-100 rounded-md px-1.5 w-full flex items-center justify-center gap-1 cursor-pointer shadow-2xs"
+                                className="dispatch-secondary h-7 text-[10.5px] font-semibold text-slate-700 border-slate-200 hover:bg-slate-100 rounded-md px-1.5 w-full flex items-center justify-center gap-1 cursor-pointer shadow-2xs"
                                 title="Xem lịch sử sản xuất"
                               >
                                 <History className="h-3 w-3 text-slate-500 shrink-0" /> Lịch sử
@@ -1784,7 +1757,7 @@ export default function ProductionDispatch() {
                                 variant="outline"
                                 size="sm"
                                 onClick={() => handleOpenReturnToProofing(item)}
-                                className="h-7 text-[10.5px] font-semibold text-rose-700 bg-rose-50/60 border-rose-200 hover:bg-rose-100 rounded-md px-1.5 w-full flex items-center justify-center gap-1 cursor-pointer shadow-2xs"
+                                className="dispatch-secondary h-7 text-[10.5px] font-semibold text-rose-700 bg-rose-50/60 border-rose-200 hover:bg-rose-100 rounded-md px-1.5 w-full flex items-center justify-center gap-1 cursor-pointer shadow-2xs"
                                 title="Trả về bộ phận Bình bài để điều chỉnh lại file"
                               >
                                 <RotateCcw className="h-3 w-3 text-rose-600 shrink-0" /> Trả bình bài
@@ -1798,6 +1771,7 @@ export default function ProductionDispatch() {
                                   handleOpenDispatchModal([item.id]);
                                 }}
                                 className={cn(
+                                  "dispatch-standard",
                                   "h-7 text-[10px] font-bold text-white rounded-md px-1 w-full flex items-center justify-center gap-0.5 transition-all shrink-0 shadow-2xs",
                                   readiness.isEligible
                                     ? "bg-[#93631F] hover:bg-[#7a521a] cursor-pointer"
@@ -1851,21 +1825,21 @@ export default function ProductionDispatch() {
               </span>
             </div>
 
-            <div className="flex items-center gap-2 w-full md:w-auto shrink-0">
+            <div className="flex flex-wrap items-center gap-2 w-full md:w-auto max-w-full">
               <div className="w-36 h-7 bg-white rounded-lg border border-slate-200 flex items-center px-1.5 shadow-2xs">
                 <DatePicker
-                  value={selectedDateFilter}
-                  onChange={(val) => setSelectedDateFilter(val)}
+                  value={undoDate}
+                  onChange={(val) => setUndoDate(val)}
                   allowClear
                   placeholder="Lọc ngày..."
                   className="w-full h-6 text-[11px]"
                 />
               </div>
 
-              <div className="relative w-full md:w-56 shrink-0">
+              <div className="relative w-full md:w-56 max-w-full">
                 <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
                 <Input
-                  placeholder="Tìm mã bài, tên bài, chất liệu..."
+                  placeholder="Tìm mã bài, mã thiết kế..."
                   value={undoSearchQuery}
                   onChange={(e) => setUndoSearchQuery(e.target.value)}
                   className="pl-8 h-7 text-[11px] rounded-lg border-slate-200"
@@ -1875,12 +1849,13 @@ export default function ProductionDispatch() {
           </div>
 
           {/* Table Grouped by Dispatch Date */}
+          <QueueNotice queue={waiting} />
           {isLoadingWaiting ? (
             <div className="bg-white rounded-xl border border-slate-200 py-12 text-center">
               <Loader2 className="h-6 w-6 text-rose-600 animate-spin mx-auto mb-2" />
               <p className="text-xs text-slate-500 font-medium">Đang tải danh sách bài đã điều lệnh...</p>
             </div>
-          ) : groupedUndoSections.length === 0 ? (
+          ) : groupedUndoSections.length === 0 ? waiting.incomplete ? null : (
             <div className="bg-white rounded-xl border border-slate-200 py-12 text-center text-slate-500">
               <CheckCircle2 className="h-10 w-10 text-slate-300 mx-auto mb-2" />
               <h3 className="font-bold text-slate-800 text-xs mb-1">Không có bài nào đã điều lệnh đang chờ in</h3>
@@ -1890,7 +1865,7 @@ export default function ProductionDispatch() {
               {groupedUndoSections.map((dateSection) => (
                 <div key={dateSection.dateKey} className="space-y-2 bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm">
                   {/* Section Header: Date */}
-                  <div className="flex items-center justify-between border-b border-slate-100 pb-2.5 px-1">
+                  <div className="flex flex-wrap items-center justify-between border-b border-slate-100 pb-2.5 px-1">
                     <div className="flex items-center gap-2">
                       <div className="p-1.5 bg-[#93631F]/10 text-[#93631F] rounded-lg">
                         <Calendar className="h-4 w-4" />
@@ -1906,7 +1881,7 @@ export default function ProductionDispatch() {
 
                   {/* Table per Date */}
                   <div className="rounded-xl border border-slate-200 overflow-hidden shadow-2xs">
-                    <Table>
+                    <Table className="dispatch-completed">
                       <TableHeader>
                         <TableRow className="bg-slate-50 hover:bg-slate-50 border-b border-slate-200 text-[10.5px] font-bold text-slate-600 uppercase">
                           <TableHead className="w-10 text-center py-2 px-1">#</TableHead>
@@ -1932,8 +1907,8 @@ export default function ProductionDispatch() {
 
                           return (
                             <TableRow key={item.id} className="hover:bg-slate-50/70 border-b border-slate-100">
-                              <TableCell className="text-center py-2 px-2 text-slate-400 font-medium">{index + 1}</TableCell>
-                              <TableCell className="py-2 px-2">
+                              <TableCell data-field="number" className="text-center py-2 px-2 text-slate-400 font-medium">{index + 1}</TableCell>
+                              <TableCell data-field="code" className="py-2 px-2">
                                 <div className="flex flex-col gap-0.5 items-start">
                                   <span className="font-mono text-xs font-bold text-blue-600">{proofingCode}</span>
                                   {(() => {
@@ -1978,20 +1953,20 @@ export default function ProductionDispatch() {
                                   )}
                                 </div>
                               </TableCell>
-                              <TableCell className="py-2 px-2">
+                              <TableCell data-field="type" className="py-2 px-2">
                                 <Badge variant="outline" className={cn("text-[10px] font-semibold px-2 py-0 rounded-full border", getDesignTypePillStyle(designTypeCode))}>
                                   {designTypeName}
                                 </Badge>
                               </TableCell>
-                              <TableCell className="py-2 px-2">
+                              <TableCell data-field="specs" className="py-2 px-2">
                                 <div className="flex flex-col text-[11px] leading-tight">
                                   <span className="font-bold text-slate-900 truncate">{materialName}</span>
                                   <span className="text-[10px] text-slate-500">Số lượng: <strong className="text-slate-800">{totalQty.toLocaleString("vi-VN")} tờ</strong></span>
                                 </div>
                               </TableCell>
-                              <TableCell className="py-2 px-2 text-[11px] font-medium text-slate-700">{dispatchedBy}</TableCell>
-                              <TableCell className="py-2 px-2 text-[11px] font-mono text-slate-600">{dispatchedAt}</TableCell>
-                              <TableCell className="py-2 px-2">
+                              <TableCell data-field="operator" className="py-2 px-2 text-[11px] font-medium text-slate-700">{dispatchedBy}</TableCell>
+                              <TableCell data-field="time" className="py-2 px-2 text-[11px] font-mono text-slate-600">{dispatchedAt}</TableCell>
+                              <TableCell data-field="status" className="py-2 px-2">
                                 <div className="flex flex-col gap-1 items-start">
                                   {(item.isPendingMaterials || item.expectedPaperDate || item.expectedMaterialAt) ? (
                                     <Badge className="bg-amber-100 text-amber-900 border-amber-300 font-extrabold text-[10px] flex items-center gap-1">
@@ -2009,7 +1984,7 @@ export default function ProductionDispatch() {
                                   )}
                                 </div>
                               </TableCell>
-                              <TableCell className="text-center py-2 px-2">
+                              <TableCell data-field="actions" className="text-center py-2 px-2">
                                 <Button
                                   size="sm"
                                   onClick={() => handleOpenUndoDialog(item)}

@@ -1,10 +1,11 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef, useLayoutEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { useQuery, keepPreviousData } from "@tanstack/react-query";
-import { Check, ChevronsUpDown, Loader2, Package, Search, Plus, Trash2, Calendar, FileText, User, Image as ImageIcon, X, RefreshCw, ChevronLeft, ChevronRight, XCircle, Flame, Pencil, RotateCcw, Crown } from "lucide-react";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { Check, ChevronsUpDown, Loader2, Package, Search, Plus, Trash2, Calendar, FileText, User, Image as ImageIcon, X, RefreshCw, XCircle, Flame, Pencil, RotateCcw, Crown } from "lucide-react";
 import { toast } from "sonner";
 import { useDebounce } from "use-debounce";
-import { apiRequest, API_SUFFIX } from "@/apis";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { matchingIds, usePoolAddresses, usePoolCustomers, useReadyPool, usePoolWindow, type PoolRow } from "./useReadyPool";
 import { cn } from "@/lib/utils";
 import { EditDesignNotesDialog } from "@/components/design/EditDesignNotesDialog";
 
@@ -62,9 +63,6 @@ import { ImageViewerDialog } from "@/components/design/image-viewer-dialog";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { designStatusLabels, orderStatusLabels, orderDetailItemStatusLabels } from "@/lib/status-utils";
 import {
-  useReadyDesigns,
-  useCustomers,
-  useCustomerAddresses,
   useCustomer,
   useCreateCustomerAddress,
   useCreateOrderFromReadyDesigns,
@@ -154,28 +152,11 @@ export default function ReadyDesignListPage() {
   const [debouncedSearchQuery] = useDebounce(searchQuery, 300);
 
   // New filters (mirrored from SaleDesignSearch)
-  const [selectedTypeName, setSelectedTypeName] = useState<string | null>(null);
+  const [selectedTypeId, setSelectedTypeId] = useState<number | null>(null);
   const [materialFilter, setMaterialFilter] = useState<string | null>(null);
   const [dimensionsFilter, setDimensionsFilter] = useState("");
   const [debouncedDimensions] = useDebounce(dimensionsFilter, 300);
   const [binhBaiFilter, setBinhBaiFilter] = useState<string>("all");
-
-  // Pagination/Filter reset state
-  const [currentPage, setCurrentPage] = useState(() => {
-    const saved = sessionStorage.getItem("ready_design_list_page");
-    return saved ? parseInt(saved, 10) || 1 : 1;
-  });
-  const [pageInput, setPageInput] = useState(() => {
-    const saved = sessionStorage.getItem("ready_design_list_page");
-    return saved ? String(parseInt(saved, 10) || 1) : "1";
-  });
-  const ITEMS_PER_PAGE = 100;
-
-  // Sync pageInput with currentPage and persist
-  useEffect(() => {
-    setPageInput(String(currentPage));
-    sessionStorage.setItem("ready_design_list_page", String(currentPage));
-  }, [currentPage]);
 
   // Selected designs
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -221,178 +202,153 @@ export default function ReadyDesignListPage() {
     }
   };
 
-  // Fetch design types
-  const { data: designTypes = [] } = useQuery({
-    queryKey: ["design-types"],
-    queryFn: async () => {
-      const res = await apiRequest.get(API_SUFFIX.DESIGN_TYPES);
-      const payload = res.data;
-      if (Array.isArray(payload)) return payload;
-      if (payload?.items && Array.isArray(payload.items)) return payload.items;
-      return [];
-    },
-    staleTime: 5 * 60 * 1000,
+  const [owner, setOwner] = useState<{ id: number; name: string } | null>(null);
+  const [reviewing, setReviewing] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkError, setBulkError] = useState(false);
+  const selectionOwner = selectedIds.length ? owner : null;
+  const targetCustomerIdForAddresses = selectionOwner?.id ?? null;
+  const filters = useMemo(() => ({
+    customerId: selectedCustomer?.id,
+    designTypeId: selectedTypeId ?? undefined,
+    materialTypeId: Number(materialFilter) || undefined,
+    search: debouncedSearchQuery.trim() || undefined,
+    dimensions: debouncedDimensions.trim() || undefined,
+    inBinhBai: binhBaiFilter === "all" ? undefined : binhBaiFilter === "in-binh-bai",
+  }), [selectedCustomer, selectedTypeId, materialFilter, debouncedSearchQuery, debouncedDimensions, binhBaiFilter]);
+  const { pool, types, materials } = useReadyPool(filters, reviewing);
+  const designTypes = types.data ?? [];
+  const materialOptions = materials.data ?? [];
+  const customerQuery = usePoolCustomers(debouncedCustomerSearch, customerComboOpen);
+  const loadingCustomers = customerQuery.isLoading;
+  const customers = customerQuery.data?.pages.flatMap(page => page.items) ?? [];
+  const selected = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const totalCount = pool.data?.total ?? 0;
+  const rowCount = reviewing ? selectedIds.length : totalCount;
+  const loadingDesigns = !reviewing && pool.isLoading;
+  const first = pool.data?.items[0];
+  const mixed = pool.data?.items.some(row => row.customerId !== first?.customerId);
+  const bulkCustomer = selectionOwner ?? selectedCustomer ?? (first && !mixed
+    ? { id: first.customerId, name: first.customerName ?? "" } : null);
+  const otherCustomer = !reviewing && selectedCustomer && selectionOwner && selectedCustomer.id !== selectionOwner.id;
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const virtualizer = useVirtualizer({
+    count: rowCount,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => 64,
+    overscan: 10,
   });
+  const virtualRows = virtualizer.getVirtualItems();
+  const viewport = usePoolWindow(filters, virtualRows, pool.data, reviewing && selectionOwner
+    ? { ids: selectedIds, customerId: selectionOwner.id } : undefined);
+  const top = virtualRows[0]?.start ?? 0;
+  const bottom = virtualizer.getTotalSize() - (virtualRows.at(-1)?.end ?? 0);
+  useLayoutEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    virtualizer.measure();
+  }, [filters, reviewing, virtualizer]);
+  useEffect(() => {
+    if (!selectedIds.length) setReviewing(false);
+  }, [selectedIds.length]);
 
-  const selectedTypeId = selectedTypeName
-    ? (designTypes.find((t: any) => t.name === selectedTypeName)?.id ?? null)
-    : null;
-
-  // Fetch materials (filtered by type if selected)
-  const { data: materialOptions = [] } = useQuery<any[]>({
-    queryKey: ["materials", selectedTypeId],
-    queryFn: async () => {
-      if (selectedTypeId) {
-        const res = await apiRequest.get(API_SUFFIX.MATERIAL_TYPES_BY_DESIGN_TYPE(selectedTypeId), { params: { status: "active" } });
-        const payload = res.data;
-        if (Array.isArray(payload)) return payload;
-        if (payload?.items && Array.isArray(payload.items)) return payload.items;
-        return [];
+  const membership = useQuery({
+    queryKey: ["ready-designs", "selection", targetCustomerIdForAddresses],
+    enabled: !!targetCustomerIdForAddresses,
+    gcTime: 0,
+    staleTime: 15000,
+    retry: false,
+    queryFn: ({ signal }) => matchingIds({ customerId: targetCustomerIdForAddresses! }, signal),
+  });
+  const narrowed = !!(filters.search || filters.designTypeId || filters.materialTypeId ||
+    filters.dimensions || filters.inBinhBai !== undefined);
+  const scoped = useQuery({
+    queryKey: ["ready-designs", "matches", filters, targetCustomerIdForAddresses],
+    enabled: !!selectionOwner && narrowed && !otherCustomer && !reviewing,
+    gcTime: 0,
+    staleTime: 15000,
+    retry: false,
+    queryFn: ({ signal }) => matchingIds({ ...filters, customerId: targetCustomerIdForAddresses! }, signal),
+  });
+  const staleSelection = useMemo(() => {
+    if (!membership.data) return false;
+    const active = new Set(membership.data);
+    return selectedIds.some(id => !active.has(id));
+  }, [membership.data, selectedIds]);
+  const eligible = reviewing ? selectedIds : otherCustomer ? [] : narrowed ? scoped.data : membership.data;
+  const matchedCount = useMemo(() => eligible?.reduce((sum, id) => sum + Number(selected.has(id)), 0) ?? 0,
+    [eligible, selected]);
+  const hiddenCount = eligible ? selectedIds.length - matchedCount : 0;
+  const allChecked = matchedCount > 0 && matchedCount === eligible?.length;
+  const someChecked = matchedCount > 0;
+  const failed = [pool, types, materials, membership, scoped].filter(query => query.isError && query.isEnabled);
+  const blocked = !!failed.length || viewport.failed || bulkBusy || bulkError || staleSelection ||
+    loadingDesigns || types.isLoading || materials.isLoading ||
+    searchQuery !== debouncedSearchQuery || dimensionsFilter !== debouncedDimensions;
+  const bulkToken = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    setBulkError(false);
+    setBulkBusy(false);
+    return () => bulkToken.current?.abort();
+  }, [filters, searchQuery, dimensionsFilter, reviewing]);
+  const queryClient = useQueryClient();
+  const toggleAll = async (checked: boolean) => {
+    if (blocked || !bulkCustomer || otherCustomer) return;
+    if (reviewing) { setSelectedIds([]); return; }
+    const controller = new AbortController();
+    bulkToken.current = controller;
+    setBulkBusy(true);
+    setBulkError(false);
+    try {
+      const ids = await matchingIds({ ...filters, customerId: bulkCustomer.id }, controller.signal);
+      if (controller.signal.aborted) return;
+      // A first page with one customer does not imply every later page has the same owner.
+      if (!selectionOwner && !selectedCustomer && ids.length !== totalCount) {
+        toast.error("Hãy chọn khách hàng hoặc một thiết kế trước khi chọn hàng loạt.");
+        return;
       }
-      const res = await apiRequest.get(API_SUFFIX.MATERIAL_TYPES, { params: { pageNumber: 1, pageSize: 100, status: "active" } });
-      const payload = res.data;
-      if (Array.isArray(payload)) return payload;
-      if (payload?.items && Array.isArray(payload.items)) return payload.items;
-      return [];
-    },
-    placeholderData: keepPreviousData,
-  });
-
-  // Fetch customers
-  const { data: customersData, isLoading: loadingCustomers } = useCustomers({
-    pageNumber: 1,
-    pageSize: 50,
-    search: debouncedCustomerSearch || undefined,
-  });
-  const customers = customersData?.items || [];
-
-  // Fetch ready designs
-  const readyDesignsParams = useMemo(() => {
-    return {
-      pageNumber: 1,
-      pageSize: 10000,
-      customerId: selectedCustomer?.id || undefined,
-      search: debouncedSearchQuery.trim() || undefined,
-    };
-  }, [selectedCustomer, debouncedSearchQuery]);
-
-  const { data: readyDesignsData, isLoading: loadingDesigns, refetch: refetchDesigns } = useReadyDesigns(
-    readyDesignsParams
-  );
-  const designs = readyDesignsData?.items || [];
-
-  const sortedDesigns = useMemo(() => {
-    if (!designs) return [];
-
-    let filtered = [...designs];
-
-    const normalize = (value: unknown) =>
-      String(value ?? "")
-        .trim()
-        .toLowerCase();
-
-    const selectedTypeMaterials = new Set(
-      selectedTypeName
-        ? materialOptions.map((m: any) => normalize(m.name))
-        : []
-    );
-
-    // Client-side design type filtering. ReadyDesign does not always include
-    // designTypeName, so fall back to the material list for the selected type.
-    if (selectedTypeName) {
-      filtered = filtered.filter((d) => {
-        const typeName = (d as any).designTypeName || (d as any).designType?.name;
-        if (typeName) return normalize(typeName) === normalize(selectedTypeName);
-
-        const matName = d.materialTypeName || (d as any).materialType?.name;
-        return selectedTypeMaterials.has(normalize(matName));
-      });
-    }
-
-    // Client-side material filtering
-    if (materialFilter) {
-      filtered = filtered.filter((d) => {
-        const matName = d.materialTypeName || (d as any).materialType?.name;
-        return normalize(matName) === normalize(materialFilter);
-      });
-    }
-
-    // Client-side dimensions filtering
-    if (debouncedDimensions.trim()) {
-      const dimSearch = normalize(debouncedDimensions);
-      filtered = filtered.filter((d) => {
-        return normalize(d.dimensions).includes(dimSearch);
-      });
-    }
-
-    // Client-side bình bài filtering
-    if (binhBaiFilter === "in-binh-bai") {
-      filtered = filtered.filter((d) => d.isInBinhBai);
-    } else if (binhBaiFilter === "not-in-binh-bai") {
-      filtered = filtered.filter((d) => !d.isInBinhBai);
-    }
-
-    return filtered.sort((a, b) => {
-      // 1. isInBinhBai first
-      const bA = a.isInBinhBai ? 1 : 0;
-      const bB = b.isInBinhBai ? 1 : 0;
-      if (bA !== bB) return bB - bA;
-
-      // 2. isReprint -> isUrgent -> customerIsVip
-      const rA = (a as any).isReprint ? 1 : 0;
-      const rB = (b as any).isReprint ? 1 : 0;
-      if (rA !== rB) return rB - rA;
-
-      const uA = a.isUrgent ? 1 : 0;
-      const uB = b.isUrgent ? 1 : 0;
-      if (uA !== uB) return uB - uA;
-
-      const vA = (a as any).customerIsVip ? 1 : 0;
-      const vB = (b as any).customerIsVip ? 1 : 0;
-      return vB - vA;
-    });
-  }, [designs, selectedTypeName, materialFilter, debouncedDimensions, materialOptions, binhBaiFilter]);
-
-  const totalCount = sortedDesigns.length;
-  const totalPages = Math.ceil(totalCount / ITEMS_PER_PAGE) || 1;
-
-  const paginatedDesigns = useMemo(() => {
-    const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
-    return sortedDesigns.slice(startIndex, startIndex + ITEMS_PER_PAGE);
-  }, [sortedDesigns, currentPage]);
-
-  const handlePreviousPage = () => {
-    setCurrentPage((prev) => Math.max(prev - 1, 1));
-  };
-
-  const handleNextPage = () => {
-    setCurrentPage((prev) => Math.min(prev + 1, totalPages));
-  };
-
-  const handlePageInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setPageInput(e.target.value);
-  };
-
-  const handlePageInputBlur = () => {
-    const parsed = parseInt(pageInput, 10);
-    if (!isNaN(parsed) && parsed >= 1 && parsed <= totalPages) {
-      setCurrentPage(parsed);
-    } else {
-      setPageInput(String(currentPage));
+      if (selectedCustomer && ids.length !== totalCount) {
+        setBulkError(true);
+        return;
+      }
+      if (!ids.length) {
+        toast.error("Không có thiết kế phù hợp của khách hàng đã chọn.");
+        return;
+      }
+      const next = new Set(selected);
+      for (const id of ids) {
+        if (checked) next.add(id);
+        else next.delete(id);
+      }
+      setOwner(bulkCustomer);
+      setSelectedIds([...next]);
+      if (selectionOwner && next.size) {
+        queryClient.setQueryData(narrowed ? ["ready-designs", "matches", filters, bulkCustomer.id]
+          : ["ready-designs", "selection", bulkCustomer.id], ids);
+      }
+    } catch {
+      if (!controller.signal.aborted) setBulkError(true);
+    } finally {
+      if (!controller.signal.aborted) setBulkBusy(false);
     }
   };
+  const refreshPool = () => {
+    setBulkError(false);
+    void queryClient.invalidateQueries({ queryKey: ["ready-designs"] });
+    void types.refetch();
+    void materials.refetch();
+  };
 
-  // Fetch customer addresses for the selected design's customer
-  const targetCustomerIdForAddresses = useMemo(() => {
-    if (selectedIds.length === 0) return null;
-    const firstSelected = sortedDesigns.find((d) => d.id === selectedIds[0]);
-    return firstSelected?.customerId || null;
-  }, [selectedIds, sortedDesigns]);
+  // Order Creation Mutation
+  const { mutate: createOrderFromReadyDesigns, loading: isCreatingOrder } =
+    useCreateOrderFromReadyDesigns();
 
-  const { data: addresses = [], isLoading: loadingAddresses } = useCustomerAddresses(
-    targetCustomerIdForAddresses,
-    !!targetCustomerIdForAddresses
-  );
+  const addressQuery = usePoolAddresses(targetCustomerIdForAddresses);
+  const { data: addresses = [], isLoading: loadingAddresses } = addressQuery;
+  const [summaryReady, setSummaryReady] = useState(false);
+  const canSubmit = summaryReady && !membership.isFetching && !blocked && !isCreatingOrder && selectedIds.length > 0 &&
+    !addressQuery.isError && !addressQuery.isFetching &&
+    addresses.some(a => String(a.id) === selectedAddressId);
 
   const { data: customerDetail } = useCustomer(
     targetCustomerIdForAddresses,
@@ -418,74 +374,14 @@ export default function ReadyDesignListPage() {
     }
   };
 
-  // Order Creation Mutation
-  const { mutate: createOrderFromReadyDesigns, loading: isCreatingOrder } =
-    useCreateOrderFromReadyDesigns();
+  const isRowSelectionDisabled = (row: ReadyDesignResponse) =>
+    blocked || (targetCustomerIdForAddresses != null && row.customerId !== targetCustomerIdForAddresses);
 
-  // Reset selected checkboxes if the page or customer filter changes
-  useEffect(() => {
-    setSelectedIds([]);
-  }, [currentPage, selectedCustomer, debouncedSearchQuery, selectedTypeName, materialFilter, debouncedDimensions, binhBaiFilter]);
-
-  // Determine if a row should be disabled for selection
-  // Rules: Only allow selecting designs from the SAME customer
-  const currentCustomerId = useMemo(() => {
-    if (selectedIds.length === 0) return null;
-    const firstSelected = sortedDesigns.find((d) => d.id === selectedIds[0]);
-    return firstSelected?.customerId || null;
-  }, [selectedIds, sortedDesigns]);
-
-  const isRowSelectionDisabled = (design: ReadyDesignResponse) => {
-    if (currentCustomerId === null) return false;
-    return design.customerId !== currentCustomerId;
+  const handleSelectRow = (id: number, row: PoolRow) => {
+    if (isRowSelectionDisabled(row)) return;
+    if (!selectionOwner) setOwner({ id: row.customerId!, name: row.customerName ?? "" });
+    setSelectedIds(prev => prev.includes(id) ? prev.filter(i => i !== id) : [...prev, id]);
   };
-
-  const handleSelectRow = (id: number, design: ReadyDesignResponse) => {
-    if (isRowSelectionDisabled(design)) {
-      toast.error("Chỉ được phép chọn thiết kế của cùng một khách hàng trong một đơn hàng.");
-      return;
-    }
-
-    setSelectedIds((prev) => {
-      if (prev.includes(id)) {
-        return prev.filter((item) => item !== id);
-      } else {
-        return [...prev, id];
-      }
-    });
-  };
-
-  const handleSelectAll = (checked: boolean) => {
-    if (!checked) {
-      setSelectedIds([]);
-      return;
-    }
-
-    // Select all items belonging to the same customer as the first item
-    if (sortedDesigns.length === 0) return;
-
-    // Use the first item's customerId as the rule
-    const targetCustId = sortedDesigns[0].customerId;
-    const validIdsOnPage = sortedDesigns
-      .filter((d) => d.customerId === targetCustId && d.id !== undefined)
-      .map((d) => d.id as number);
-
-    setSelectedIds(validIdsOnPage);
-  };
-
-  const isAllSelected = useMemo(() => {
-    if (sortedDesigns.length === 0) return false;
-    const targetCustId = currentCustomerId || sortedDesigns[0].customerId;
-    const validPageIds = sortedDesigns
-      .filter((d) => d.customerId === targetCustId && d.id !== undefined)
-      .map((d) => d.id as number);
-
-    return validPageIds.length > 0 && validPageIds.every((id) => selectedIds.includes(id));
-  }, [sortedDesigns, selectedIds, currentCustomerId]);
-
-  const selectedDesignsDetails = useMemo(() => {
-    return sortedDesigns.filter((d) => d.id !== undefined && selectedIds.includes(d.id));
-  }, [sortedDesigns, selectedIds]);
 
   // Update Ready Design Mutation (for isUrgent flag)
   const { mutate: updateReadyDesign } = useUpdateReadyDesign();
@@ -570,6 +466,7 @@ export default function ReadyDesignListPage() {
       setSelectedAddressId(addresses[0].id.toString());
     }
 
+    void membership.refetch();
     setOrderDialogOpen(true);
   };
 
@@ -589,7 +486,7 @@ export default function ReadyDesignListPage() {
   }, [addresses, orderDialogOpen, selectedAddressId]);
 
   const handleCreateOrder = async () => {
-    if (selectedIds.length === 0) return;
+    if (!canSubmit) return;
 
     const payload = {
       readyDesignIds: selectedIds,
@@ -622,20 +519,24 @@ export default function ReadyDesignListPage() {
           </h1>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
             size="icon"
-            onClick={() => refetchDesigns()}
-            disabled={loadingDesigns}
+            onClick={refreshPool}
+            disabled={pool.isFetching}
             className="h-9 w-9 border-stone-200 dark:border-zinc-850 rounded-lg animate-none shrink-0 hover:bg-zinc-100 dark:hover:bg-zinc-800"
             title="Làm mới dữ liệu"
           >
-            <RefreshCw className={`h-4 w-4 ${loadingDesigns ? "animate-spin" : ""}`} />
+            <RefreshCw className={`h-4 w-4 ${pool.isFetching ? "animate-spin" : ""}`} />
           </Button>
 
+          {!bulkCustomer && rowCount > 0 && (
+            <span className="text-xs text-muted-foreground">Chọn một thiết kế để chọn hàng loạt cùng khách.</span>
+          )}
           {selectedIds.length > 0 && (
             <Button
+              disabled={blocked || membership.isFetching}
               onClick={handleOpenOrderDialog}
               className="bg-primary hover:bg-primary/90 text-primary-foreground font-semibold shadow-lg hover:shadow-primary/20 animate-in fade-in duration-300"
             >
@@ -657,7 +558,6 @@ export default function ReadyDesignListPage() {
                 value={searchQuery}
                 onChange={(e) => {
                   setSearchQuery(e.target.value);
-                  setCurrentPage(1);
                 }}
                 className="pl-9 h-9 text-sm"
               />
@@ -689,7 +589,7 @@ export default function ReadyDesignListPage() {
                   />
                   <CommandList>
                     <CommandEmpty>
-                      {loadingCustomers ? "Đang tải..." : "Không tìm thấy khách hàng"}
+                      {customerQuery.isError ? "Chưa tải được khách hàng" : loadingCustomers ? "Đang tải..." : "Không tìm thấy khách hàng"}
                     </CommandEmpty>
                     <CommandGroup>
                       {selectedCustomer && (
@@ -697,7 +597,6 @@ export default function ReadyDesignListPage() {
                           onSelect={() => {
                             setSelectedCustomer(null);
                             setCustomerComboOpen(false);
-                            setCurrentPage(1);
                           }}
                           className="py-2 text-sm text-destructive cursor-pointer hover:bg-destructive/10"
                         >
@@ -712,7 +611,6 @@ export default function ReadyDesignListPage() {
                           onSelect={() => {
                             setSelectedCustomer({ id: customer.id!, name: customer.name! });
                             setCustomerComboOpen(false);
-                            setCurrentPage(1);
                           }}
                           className="py-2 text-sm cursor-pointer hover:bg-accent"
                         >
@@ -726,6 +624,12 @@ export default function ReadyDesignListPage() {
                           </div>
                         </CommandItem>
                       ))}
+                      {customerQuery.isError ? (
+                        <CommandItem value="retry" onSelect={() => void customerQuery.refetch()}>Lỗi tải khách hàng. Tải lại</CommandItem>
+                      ) : customerQuery.hasNextPage && (
+                        <CommandItem value="more" disabled={customerQuery.isFetchingNextPage}
+                          onSelect={() => void customerQuery.fetchNextPage()}>Xem thêm khách hàng</CommandItem>
+                      )}
                     </CommandGroup>
                   </CommandList>
                 </Command>
@@ -735,11 +639,10 @@ export default function ReadyDesignListPage() {
             {/* Design Type */}
             <div className="w-[140px]">
               <Select
-                value={selectedTypeName ?? "0"}
+                value={String(selectedTypeId ?? 0)}
                 onValueChange={(v) => {
-                  setSelectedTypeName(v && v !== "0" ? v : null);
+                  setSelectedTypeId(Number(v) || null);
                   setMaterialFilter(null);
-                  setCurrentPage(1);
                 }}
               >
                 <SelectTrigger className="h-9 text-sm">
@@ -747,8 +650,8 @@ export default function ReadyDesignListPage() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="0">Tất cả loại</SelectItem>
-                  {designTypes.map((t: any) => (
-                    <SelectItem key={t.id} value={t.name}>{t.name}</SelectItem>
+                  {designTypes.map((t) => (
+                    <SelectItem key={t.id} value={String(t.id)}>{t.name}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
@@ -758,15 +661,15 @@ export default function ReadyDesignListPage() {
             <div className="w-[155px]">
               <Select
                 value={materialFilter ?? "0"}
-                onValueChange={(v) => { setMaterialFilter(v && v !== "0" ? v : null); setCurrentPage(1); }}
+                onValueChange={(v) => { setMaterialFilter(v && v !== "0" ? v : null); }}
               >
                 <SelectTrigger className="h-9 text-sm">
                   <SelectValue placeholder="Chất liệu" />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="0">Tất cả chất liệu</SelectItem>
-                  {materialOptions.map((m: any) => (
-                    <SelectItem key={m.id} value={m.name}>{m.name}</SelectItem>
+                  {materialOptions.map((m) => (
+                    <SelectItem key={m.id} value={String(m.id)}>{m.name}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
@@ -776,7 +679,7 @@ export default function ReadyDesignListPage() {
             <Input
               placeholder="Kích thước"
               value={dimensionsFilter}
-              onChange={(e) => { setDimensionsFilter(e.target.value); setCurrentPage(1); }}
+              onChange={(e) => { setDimensionsFilter(e.target.value); }}
               className="h-9 text-sm w-[110px]"
             />
 
@@ -786,7 +689,6 @@ export default function ReadyDesignListPage() {
                 value={binhBaiFilter}
                 onValueChange={(v) => {
                   setBinhBaiFilter(v);
-                  setCurrentPage(1);
                 }}
               >
                 <SelectTrigger className="h-9 text-sm">
@@ -808,11 +710,10 @@ export default function ReadyDesignListPage() {
               onClick={() => {
                 setSelectedCustomer(null);
                 setSearchQuery("");
-                setSelectedTypeName(null);
+                setSelectedTypeId(null);
                 setMaterialFilter(null);
                 setDimensionsFilter("");
                 setBinhBaiFilter("all");
-                setCurrentPage(1);
               }}
             >
               Làm sạch bộ lọc
@@ -821,14 +722,37 @@ export default function ReadyDesignListPage() {
         </CardContent>
       </Card>
 
-      {/* Pool Table */}
+      {(failed.length > 0 || viewport.failed || bulkError) && (
+        <div role="alert" className="mb-2 rounded border border-red-300 p-2 text-sm text-red-800">
+          Chưa tải đủ kho thiết kế hoặc danh mục. Vui lòng tải lại trước khi lên đơn.
+          <button className="ml-2 underline" onClick={refreshPool}>Tải lại</button>
+        </div>
+      )}
+      {staleSelection && (
+        <div role="alert" className="p-2 text-sm text-red-700">
+          Thiết kế đã chọn không còn khả dụng hoặc thay đổi khách hàng. Vui lòng kiểm tra và chọn lại.
+          <button className="ml-2 underline" disabled={bulkBusy} onClick={() => setSelectedIds([])}>Bỏ chọn hết</button>
+        </div>
+      )}
+      {reviewing && <div className="pb-2 text-sm font-semibold">Đang xem tất cả thiết kế đã chọn, kể cả ngoài bộ lọc.</div>}
+      {(pool.isFetching || bulkBusy) && <p role="status" className="pb-2 text-sm">
+        {bulkBusy ? "Đang lấy toàn bộ mã thiết kế khớp bộ lọc…" : "Đang tải thiết kế…"}
+      </p>}
       <Card className="flex-1 flex flex-col min-h-0 overflow-hidden border-border/40">
         <CardContent className="p-0 flex-1 flex flex-col min-h-0 overflow-hidden">
-          <div className="overflow-auto flex-1 relative">
+          <div ref={scrollRef} data-testid="ready-scroll" className="overflow-auto flex-1 relative">
             <table className="w-full caption-bottom text-sm min-w-[1350px]">
               <TableHeader className="sticky top-0 bg-background z-10 border-b">
                 <TableRow>
-                  <TableHead className="w-[45px] text-center"></TableHead>
+                  <TableHead className="w-[45px] text-center">
+                    <Checkbox
+                      aria-label="Chọn tất cả thiết kế cùng khách hàng trong danh sách"
+                      title={bulkCustomer ? `Chọn tất cả thiết kế phù hợp của ${bulkCustomer.name}` : "Chọn khách hàng hoặc một thiết kế trước"}
+                      disabled={blocked || !!otherCustomer || !bulkCustomer || !rowCount || pool.isFetching || membership.isFetching || scoped.isFetching}
+                      checked={allChecked ? true : someChecked ? "indeterminate" : false}
+                      onCheckedChange={checked => void toggleAll(checked === true)}
+                    />
+                  </TableHead>
                   <TableHead className="h-9 text-sm font-bold w-[70px] text-center">Hình ảnh</TableHead>
                   <TableHead className="h-9 text-sm font-bold w-[95px] leading-tight">Mã thiết kế</TableHead>
                   <TableHead className="h-9 text-sm font-bold min-w-[220px]">Tên thiết kế</TableHead>
@@ -846,16 +770,30 @@ export default function ReadyDesignListPage() {
               <TableBody>
                 {loadingDesigns ? (
                   <TableSkeleton cols={13} rows={8} rowHeight="h-12" />
-                ) : paginatedDesigns.length > 0 ? (
-                  paginatedDesigns.map((design) => {
-                    const isSelected = selectedIds.includes(design.id!);
+                ) : !reviewing && !pool.data ? (
+                  <TableRow><TableCell colSpan={13}>Chưa tải được kho thiết kế.</TableCell></TableRow>
+                ) : rowCount > 0 ? (
+                  <>
+                  {top > 0 && <tr aria-hidden><td colSpan={13} style={{ height: top, padding: 0 }} /></tr>}
+                  {virtualRows.map(({ index }) => {
+                    const design = viewport.row(index);
+                    if (!design) return (
+                      <tr key={`loading-${index}`} style={{ height: 64 }}>
+                        <td colSpan={13} className="text-center text-muted-foreground">
+                          {viewport.failed ? "Tải không thành công" : "Đang tải…"}
+                        </td>
+                      </tr>
+                    );
+                    const isSelected = selected.has(design.id);
                     const isDisabled = isRowSelectionDisabled(design);
                     const isPendingUpdate = !!(design as any).isPendingOrderUpdate || !!(design as any).is_pending_order_update;
                     const isReprint = Boolean((design as any).isReprint);
                     const isCustomerVip = Boolean((design as any).customerIsVip);
                     return (
                       <TableRow
-                        key={design.id}
+                        key={index + "-" + design.id}
+                        data-index={index}
+                        ref={virtualizer.measureElement}
                         className={cn(
                           "h-12 transition-all duration-150 relative",
                           isPendingUpdate && "bg-amber-50/70 hover:bg-amber-100/70 dark:bg-amber-950/30 dark:hover:bg-amber-900/30 text-amber-900 dark:text-amber-200 border-l-4 border-l-amber-500",
@@ -869,6 +807,7 @@ export default function ReadyDesignListPage() {
                         <TableCell className="text-center py-2 w-[45px]">
                           <Checkbox
                             checked={isSelected}
+                            aria-label={`Chọn ${design.designCode} #${design.id}`}
                             onCheckedChange={() => handleSelectRow(design.id!, design)}
                             disabled={isDisabled}
                           />
@@ -1159,7 +1098,9 @@ export default function ReadyDesignListPage() {
                         </TableCell>
                       </TableRow>
                     );
-                  })
+                  })}
+                  {bottom > 0 && <tr aria-hidden><td colSpan={13} style={{ height: bottom, padding: 0 }} /></tr>}
+                  </>
                 ) : (
                   <TableRow>
                     <TableCell colSpan={13} className="text-center py-12">
@@ -1174,61 +1115,22 @@ export default function ReadyDesignListPage() {
             </table>
           </div>
 
-          {/* Pagination & Total Count */}
-          {totalCount > 0 && (
-            <div className="flex items-center justify-between border-t px-4 py-3 shrink-0 bg-background">
-              <div className="text-xs text-muted-foreground flex flex-col gap-0.5">
-                <div className="font-semibold text-foreground">
-                  Hiển thị {Math.min((currentPage - 1) * ITEMS_PER_PAGE + 1, totalCount)} - {Math.min(currentPage * ITEMS_PER_PAGE, totalCount)} trong tổng số {totalCount} thiết kế
-                </div>
-                {selectedIds.length > 0 && (
-                  <span className="text-indigo-650 dark:text-indigo-400 font-medium">Đã chọn {selectedIds.length} thiết kế</span>
-                )}
-              </div>
-              <div className="flex items-center space-x-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-8 text-xs font-semibold px-2 py-1"
-                  onClick={handlePreviousPage}
-                  disabled={currentPage === 1 || loadingDesigns}
-                >
-                  <ChevronLeft className="h-3.5 w-3.5 mr-1" />
-                  Trang trước
+          <div className="flex flex-wrap items-center gap-3 border-t px-4 py-2 text-sm">
+            <span>{totalCount.toLocaleString("vi-VN")} thiết kế khớp bộ lọc</span>
+            {viewport.loading && <span role="status" className="text-muted-foreground">Đang tải thêm…</span>}
+            {selectedIds.length > 0 && (
+              <>
+                <span className="font-medium text-primary">
+                  Đã chọn {selectedIds.length} · {selectionOwner?.name}
+                  {hiddenCount > 0 && ` (${hiddenCount} ngoài bộ lọc)`}
+                </span>
+                <Button variant="outline" size="sm" onClick={() => setReviewing(v => !v)}>
+                  {reviewing ? "Quay lại danh sách" : "Xem đã chọn"}
                 </Button>
-                <div className="flex items-center space-x-1">
-                  <Input
-                    type="number"
-                    min="1"
-                    max={totalPages}
-                    value={pageInput}
-                    onChange={handlePageInputChange}
-                    onBlur={handlePageInputBlur}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.currentTarget.blur();
-                      }
-                    }}
-                    className="w-12 h-8 text-center text-xs font-semibold px-1"
-                    disabled={loadingDesigns}
-                  />
-                  <span className="text-xs text-muted-foreground">
-                    / {totalPages}
-                  </span>
-                </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-8 text-xs font-semibold px-2 py-1"
-                  onClick={handleNextPage}
-                  disabled={currentPage === totalPages || loadingDesigns}
-                >
-                  Trang sau
-                  <ChevronRight className="h-3.5 w-3.5 ml-1" />
-                </Button>
-              </div>
-            </div>
-          )}
+                <Button variant="ghost" size="sm" disabled={bulkBusy} onClick={() => setSelectedIds([])}>Bỏ chọn hết</Button>
+              </>
+            )}
+          </div>
         </CardContent>
       </Card>
 
@@ -1240,53 +1142,17 @@ export default function ReadyDesignListPage() {
               Lên đơn hàng từ kho thiết kế
             </DialogTitle>
             <DialogDescription className="text-xs text-muted-foreground mt-1">
-              Bạn đang tạo đơn hàng cho khách hàng: <span className="font-bold text-foreground">{selectedDesignsDetails[0]?.customerName}</span>
+              Bạn đang tạo đơn hàng cho khách hàng: <span className="font-bold text-foreground">{selectionOwner?.name}</span>
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 py-4 text-sm max-h-[60vh] overflow-y-auto pr-1">
             {/* Selected designs summary */}
             <div className="space-y-2">
-              <Label className="font-semibold text-foreground">Các thiết kế đã chọn ({selectedDesignsDetails.length})</Label>
-              <div className="bg-muted/40 border rounded-lg p-2.5 space-y-2.5 max-h-[200px] overflow-y-auto">
-                {selectedDesignsDetails.map((item) => (
-                  <div key={item.id} className="flex flex-col text-xs border-b border-border/40 pb-2.5 last:border-0 last:pb-0 last:border-b-0 gap-1.5">
-                    {/* Top row: Code and Quantity */}
-                    <div className="flex justify-between items-center">
-                      <span className="font-mono font-bold text-muted-foreground">{item.designCode}</span>
-                      <span className="font-semibold text-indigo-600 dark:text-indigo-400">
-                        SL đặt: {((item as any).availableQuantityForOrdering ?? item.quantity ?? 0).toLocaleString("vi-VN")}
-                      </span>
-                    </div>
-                    {/* Bottom row: Name and Urgent Checkbox */}
-                    <div className="flex justify-between items-start gap-3">
-                      <div className="flex flex-col min-w-0 flex-1">
-                        <span className="font-medium break-words text-foreground/80" title={item.designName || ""}>
-                          {item.designName}
-                        </span>
-                        {item.notes && (
-                          <span className="text-[10px] text-amber-600 dark:text-amber-400 font-semibold break-words mt-0.5" title={item.notes}>
-                            Ghi chú: {item.notes}
-                          </span>
-                        )}
-                      </div>
-
-                      {item.isUrgent && (
-                        <div className="inline-flex items-center gap-1.5 shrink-0 bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900/40 px-2 py-1 rounded-md">
-                          <span className="relative flex h-2 w-2">
-                            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-500 opacity-75" />
-                            <span className="relative inline-flex h-2 w-2 rounded-full bg-red-600" />
-                          </span>
-
-                          <span className="text-xs font-medium text-red-700 dark:text-red-300">
-                            Giao gấp
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
+              <Label className="font-semibold text-foreground">Các thiết kế đã chọn ({selectedIds.length})</Label>
+              {orderDialogOpen && selectionOwner && (
+                <SelectedSummary ids={selectedIds} customerId={selectionOwner.id} onReady={setSummaryReady} />
+              )}
             </div>
 
             {/* Delivery address */}
@@ -1327,7 +1193,11 @@ export default function ReadyDesignListPage() {
               </div>
               {!isAddingNewAddress ? (
                 <>
-                  {loadingAddresses ? (
+                  {addressQuery.isError ? (
+                    <button type="button" className="text-red-700 underline" onClick={() => void addressQuery.refetch()}>
+                      Chưa tải đủ địa chỉ. Tải lại
+                    </button>
+                  ) : loadingAddresses ? (
                     <div className="flex items-center text-xs text-muted-foreground gap-1.5">
                       <Loader2 className="h-3 w-3 animate-spin" /> Đang tải sổ địa chỉ...
                     </div>
@@ -1482,6 +1352,9 @@ export default function ReadyDesignListPage() {
             </div>
           </div>
 
+          {(staleSelection || failed.length > 0) && (
+            <p role="alert" className="text-sm text-red-700">Dữ liệu kho đã thay đổi hoặc tải chưa đủ. Đóng hộp thoại và kiểm tra lại trước khi tạo đơn.</p>
+          )}
           <DialogFooter className="pt-3 border-t border-border/40 gap-2 shrink-0">
             <Button
               variant="outline"
@@ -1492,7 +1365,7 @@ export default function ReadyDesignListPage() {
             </Button>
             <Button
               onClick={handleCreateOrder}
-              disabled={isCreatingOrder || selectedIds.length === 0}
+              disabled={!canSubmit}
               className="bg-primary hover:bg-primary/90 text-primary-foreground font-semibold"
             >
               {isCreatingOrder ? (
@@ -1588,6 +1461,78 @@ export default function ReadyDesignListPage() {
           currentNotes={selectedDesignForNotes.notes}
         />
       )}
+    </div>
+  );
+}
+
+function SelectedSummary({ ids, customerId, onReady }: {
+  ids: number[]; customerId: number; onReady: (ready: boolean) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const list = useVirtualizer({
+    count: ids.length,
+    getScrollElement: () => ref.current,
+    getItemKey: index => ids[index],
+    estimateSize: () => 64,
+    overscan: 4,
+  });
+  const range = list.getVirtualItems();
+  const viewport = usePoolWindow({}, range, undefined, { ids, customerId });
+  const ready = range.length > 0 && !viewport.loading && !viewport.failed;
+  useLayoutEffect(() => {
+    onReady(ready);
+    return () => onReady(false);
+  }, [ready, onReady]);
+  if (viewport.failed) return <button type="button" className="text-red-700" onClick={viewport.retry}>
+    Không tải được thiết kế đã chọn. Tải lại
+  </button>;
+  return (
+    <div ref={ref} className="bg-muted/40 border rounded-lg px-2.5 max-h-[200px] overflow-y-auto">
+      <div className="relative" style={{ height: list.getTotalSize() }}>
+        {range.map(({ index, start }) => {
+          const item = viewport.row(index);
+          if (!item) return <div key={ids[index]} style={{ position: "absolute", top: start }}>Đang tải…</div>;
+          return (
+            <div key={item.id} ref={list.measureElement} data-index={index}
+              className="flex flex-col absolute top-0 left-0 w-full text-xs border-b py-2 gap-1.5"
+              style={{ transform: `translateY(${start}px)` }}>
+              {/* Top row: Code and Quantity */}
+              <div className="flex justify-between items-center">
+                <span className="font-mono font-bold text-muted-foreground">{item.designCode}</span>
+                <span className="font-semibold text-indigo-600 dark:text-indigo-400">
+                  SL đặt: {((item as any).availableQuantityForOrdering ?? item.quantity ?? 0).toLocaleString("vi-VN")}
+                </span>
+              </div>
+              {/* Bottom row: Name and Urgent Checkbox */}
+              <div className="flex justify-between items-start gap-3">
+                <div className="flex flex-col min-w-0 flex-1">
+                  <span className="font-medium break-words text-foreground/80" title={item.designName || ""}>
+                    {item.designName}
+                  </span>
+                  {item.notes && (
+                    <span className="text-[10px] text-amber-600 dark:text-amber-400 font-semibold break-words mt-0.5" title={item.notes}>
+                      Ghi chú: {item.notes}
+                    </span>
+                  )}
+                </div>
+
+                {item.isUrgent && (
+                  <div className="inline-flex items-center gap-1.5 shrink-0 bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900/40 px-2 py-1 rounded-md">
+                    <span className="relative flex h-2 w-2">
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-500 opacity-75" />
+                      <span className="relative inline-flex h-2 w-2 rounded-full bg-red-600" />
+                    </span>
+
+                    <span className="text-xs font-medium text-red-700 dark:text-red-300">
+                      Giao gấp
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

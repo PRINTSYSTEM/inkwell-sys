@@ -143,6 +143,7 @@ export const ProductionOrderResponseSchema = GenProductionOrderResponseSchema.ex
   specification: z.union([z.array(z.string()), z.string()]).nullish(),
   totalQuantity: z.number().nullish(),
   impositionCompletedAt: z.string().nullish(),
+  postPrintCompletedAt: z.string().nullish(),
   printOrderCompletedAt: z.string().nullish(),
   deliveryReferenceAt: z.string().nullish(),
   plannedDeliveryAt: z.string().nullish(),

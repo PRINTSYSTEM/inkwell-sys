@@ -23,7 +23,7 @@ interface PrepressOrdersTableProps {
   debouncedSearchTerm: string;
   onNavigate: (id: number) => void;
   tableRef?: React.RefObject<HTMLDivElement>;
-  showAllDesignsByDefault?: boolean;
+  compactPendingDesigns?: boolean;
   headerActions?: React.ReactNode;
 }
 
@@ -38,7 +38,7 @@ export function PrepressOrdersTable({
   debouncedSearchTerm,
   onNavigate,
   tableRef,
-  showAllDesignsByDefault = false,
+  compactPendingDesigns = false,
   headerActions,
 }: PrepressOrdersTableProps) {
   return (
@@ -128,7 +128,7 @@ export function PrepressOrdersTable({
                         searchTermLower={searchTermLower}
                         debouncedSearchTerm={debouncedSearchTerm}
                         onNavigate={onNavigate}
-                        showAllDesignsByDefault={showAllDesignsByDefault}
+                        compactPendingDesigns={compactPendingDesigns}
                       />
                     ))
                   )}

@@ -1,3 +1,6 @@
+import { useDebounce } from "use-debounce";
+import { QueueNotice, useWorkQueue } from "./PrintQueue";
+import { useHistoryView } from "./PrintHistory";
 import React, { useState, useMemo } from "react";
 import { format } from "date-fns";
 import { vi } from "date-fns/locale";
@@ -41,7 +44,6 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
-import { DatePicker } from "@/components/ui/date-picker";
 import {
   Select,
   SelectContent,
@@ -77,7 +79,6 @@ import { ReadOnlyProofingDetailModal } from "@/components/proofing/ReadOnlyProof
 import { LazyImage } from "@/components/ui/lazy-image";
 import { formatImageUrl, cn } from "@/lib/utils";
 import {
-  usePrintOrders,
   usePrintOrderCounts,
   useStartPrintOrder,
   usePausePrintOrder,
@@ -191,9 +192,7 @@ export default function PrintOrdersPage() {
     }));
   };
 
-  // Completed Orders Date Range Filter ("YYYY-MM-DD")
-  const [completedFromDate, setCompletedFromDate] = useState<string>("");
-  const [completedToDate, setCompletedToDate] = useState<string>("");
+
 
   // Drag and Drop State for Queued Items
   const [draggedItemId, setDraggedItemId] = useState<number | null>(null);
@@ -204,7 +203,7 @@ export default function PrintOrdersPage() {
   const [quickMovePositionInput, setQuickMovePositionInput] = useState<string>("");
 
   // Selection for bulk enqueue ("Chưa in" section)
-  const [selectedNotQueuedIds, setSelectedNotQueuedIds] = useState<number[]>([]);
+  const [queueSelection, setSelectedNotQueuedIds] = useState<number[]>([]);
 
   // Return dialog state
   const [returnDialogOpen, setReturnDialogOpen] = useState(false);
@@ -226,41 +225,18 @@ export default function PrintOrdersPage() {
   const { data: designTypesData } = useDesignTypeList();
   const designTypes = designTypesData?.items || [];
 
-  // Compute fromDate & toDate for BE search when in completed tab
-  const { fromDateParam, toDateParam } = useMemo(() => {
-    if (viewTab === "completed") {
-      return {
-        fromDateParam: completedFromDate ? `${completedFromDate}T00:00:00` : undefined,
-        toDateParam: completedToDate ? `${completedToDate}T23:59:59` : undefined,
-      };
+  const [search] = useDebounce(searchQuery.trim(), 300);
+  const completed = viewTab === "completed";
+  const work = useWorkQueue("processing", search, !completed);
+  const history = useHistoryView(completed, search, selectedDesignTypeId);
+  const isLoading = completed ? history.query.isLoading : work.loading;
+  const refetch = () => {
+    if (completed) {
+      if (!history.invalid) void history.query.refetch();
+    } else {
+      void work.refresh();
     }
-    return { fromDateParam: undefined, toDateParam: undefined };
-  }, [viewTab, completedFromDate, completedToDate]);
-
-  const {
-    data: printOrdersData,
-    isLoading,
-    refetch,
-  } = usePrintOrders({
-    pageNumber: 1,
-    pageSize: 300,
-    tab: viewTab,
-    designTypeId: selectedDesignTypeId,
-    search: searchQuery.trim() || undefined,
-    fromDate: fromDateParam,
-    toDate: toDateParam,
-  });
-
-  // Fetch unfiltered list for current viewTab to maintain stable Design Type counts
-  const { data: unfilteredPrintOrdersData } = usePrintOrders({
-    pageNumber: 1,
-    pageSize: 300,
-    tab: viewTab,
-    designTypeId: undefined,
-    search: searchQuery.trim() || undefined,
-    fromDate: fromDateParam,
-    toDate: toDateParam,
-  });
+  };
 
   const startMutation = useStartPrintOrder();
   const pauseMutation = usePausePrintOrder();
@@ -270,8 +246,12 @@ export default function PrintOrdersPage() {
   const enqueueMutation = useEnqueuePrintOrders();
   const dequeueMutation = useDequeuePrintOrder();
 
-  const printOrdersList = printOrdersData?.items || [];
-  const unfilteredList = unfilteredPrintOrdersData?.items || printOrdersList;
+  const unfilteredList = work.items;
+  const printOrdersList = useMemo(() => {
+    if (completed) return history.query.data?.items ?? [];
+    return selectedDesignTypeId === undefined ? unfilteredList : unfilteredList.filter(item =>
+      (item.designTypeId ?? item.productionOrder?.designType?.id) === selectedDesignTypeId);
+  }, [completed, history.query.data, selectedDesignTypeId, unfilteredList]);
 
   // Group completed items by completion date
   const groupedCompletedByDate = useMemo(() => {
@@ -287,12 +267,8 @@ export default function PrintOrdersPage() {
       groups[dateLabel].push(item);
     });
 
-    const sortedDateKeys = Object.keys(groups).sort((a, b) => {
-      if (a === "Chưa xác định ngày") return 1;
-      if (b === "Chưa xác định ngày") return -1;
-      return b.localeCompare(a);
-    });
-
+    // The server already orders by print completion, including legacy dates.
+    const sortedDateKeys = Object.keys(groups);
     return sortedDateKeys.map((dateKey) => ({
       dateLabel: dateKey,
       items: groups[dateKey],
@@ -326,7 +302,7 @@ export default function PrintOrdersPage() {
     return Array.from(setOfDates).sort((a, b) => {
       if (a === "Chưa xác định ngày") return 1;
       if (b === "Chưa xác định ngày") return -1;
-      return b.localeCompare(a);
+      return b.split("/").reverse().join("").localeCompare(a.split("/").reverse().join(""));
     });
   }, [notQueuedItems]);
 
@@ -358,6 +334,15 @@ export default function PrintOrdersPage() {
       return true;
     });
   }, [notQueuedItems, notQueuedSearchQuery, notQueuedDateFilter]);
+  const selectedNotQueuedIds = useMemo(() => {
+    const visible = new Set(filteredNotQueuedItems.map(item => item.id));
+    return queueSelection.filter(id => visible.has(id));
+  }, [queueSelection, filteredNotQueuedItems]);
+  React.useEffect(() => {
+    setSelectedNotQueuedIds([]);
+  }, [viewTab, searchQuery, selectedDesignTypeId, notQueuedSearchQuery, notQueuedDateFilter]);
+  const incomplete = work.incomplete || search !== searchQuery.trim();
+
 
   // Group filtered unqueued items by Dispatched Date (Today first, then descending by date)
   const groupedNotQueuedByDate = useMemo(() => {
@@ -402,7 +387,7 @@ export default function PrintOrdersPage() {
 
   // Handlers for Queueing
   const handleEnqueueSelected = () => {
-    if (selectedNotQueuedIds.length === 0) return;
+    if (incomplete || selectedNotQueuedIds.length === 0) return;
     enqueueMutation.mutate(
       { printOrderIds: selectedNotQueuedIds },
       {
@@ -478,6 +463,7 @@ export default function PrintOrdersPage() {
 
     setDraggedItemId(null);
     const reorderedIds = reorderedGroup.map((i) => i.id);
+    if (incomplete) return;
     reorderMutation.mutate({ printOrderIds: reorderedIds }, { onSuccess: () => refetch() });
   };
 
@@ -493,6 +479,7 @@ export default function PrintOrdersPage() {
     reorderedGroup.splice(newIndex, 0, moved);
 
     const reorderedIds = reorderedGroup.map((i) => i.id);
+    if (incomplete) return;
     reorderMutation.mutate({ printOrderIds: reorderedIds }, { onSuccess: () => refetch() });
   };
 
@@ -504,6 +491,7 @@ export default function PrintOrdersPage() {
     const [moved] = reorderedGroup.splice(currentIndex, 1);
     reorderedGroup.unshift(moved);
     const reorderedIds = reorderedGroup.map((i) => i.id);
+    if (incomplete) return;
     reorderMutation.mutate({ printOrderIds: reorderedIds }, { onSuccess: () => refetch() });
   };
 
@@ -515,6 +503,7 @@ export default function PrintOrdersPage() {
     const [moved] = reorderedGroup.splice(currentIndex, 1);
     reorderedGroup.push(moved);
     const reorderedIds = reorderedGroup.map((i) => i.id);
+    if (incomplete) return;
     reorderMutation.mutate({ printOrderIds: reorderedIds }, { onSuccess: () => refetch() });
   };
 
@@ -543,6 +532,7 @@ export default function PrintOrdersPage() {
 
     setQuickMoveItem(null);
     const reorderedIds = reorderedGroup.map((i) => i.id);
+    if (incomplete) return;
     reorderMutation.mutate({ printOrderIds: reorderedIds }, { onSuccess: () => refetch() });
   };
 
@@ -675,7 +665,7 @@ export default function PrintOrdersPage() {
                     viewTab === "completed" ? "bg-emerald-50 text-emerald-700" : "bg-slate-200 text-slate-700"
                   )}
                 >
-                  {counts?.completed || counts?.completedToday || 0}
+                  {completed ? history.query.data?.total ?? "…" : counts?.completed ?? "–"}
                 </span>
               </button>
             </div>
@@ -686,7 +676,7 @@ export default function PrintOrdersPage() {
             <Button
               variant="outline"
               size="sm"
-              onClick={() => refetch()}
+              onClick={() => { refetch(); }}
               className="h-8 text-xs font-semibold rounded-xl border-slate-200 hover:bg-slate-50 cursor-pointer shadow-2xs"
               title="Làm mới dữ liệu"
             >
@@ -711,7 +701,7 @@ export default function PrintOrdersPage() {
                   : "text-slate-600 border-slate-200 bg-white hover:bg-slate-50"
               )}
             >
-              Tất cả ({unfilteredList.length})
+              Tất cả{!completed && " (" + unfilteredList.length + ")"}
             </Button>
             {designTypes.map((dt) => {
               const count = unfilteredList.filter(
@@ -731,7 +721,7 @@ export default function PrintOrdersPage() {
                       : "text-slate-600 border-slate-200 bg-white hover:bg-slate-50"
                   )}
                 >
-                  {dt.name} ({count})
+                  {dt.name}{!completed && " (" + count + ")"}
                 </Button>
               );
             })}
@@ -739,81 +729,13 @@ export default function PrintOrdersPage() {
 
           {/* Right Controls: Date Range (if completed) + Search Input */}
           <div className="flex flex-wrap items-center gap-2">
-            {viewTab === "completed" && (
-              <div className="flex items-center gap-1.5 bg-emerald-50/70 border border-emerald-300/80 rounded-lg p-0.5 px-2.5 shadow-2xs">
-                <Calendar className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
-                <span className="text-[10.5px] font-bold text-emerald-900">Hoàn thành:</span>
-                <DatePicker
-                  value={completedFromDate}
-                  onChange={(val) => setCompletedFromDate(val)}
-                  placeholder="Từ ngày..."
-                  className="h-7 text-[11px] w-32 border-emerald-300 bg-white shadow-2xs"
-                  allowClear={true}
-                />
-                <span className="text-[10px] text-slate-400">→</span>
-                <DatePicker
-                  value={completedToDate}
-                  onChange={(val) => setCompletedToDate(val)}
-                  placeholder="Đến ngày..."
-                  className="h-7 text-[11px] w-32 border-emerald-300 bg-white shadow-2xs"
-                  allowClear={true}
-                />
-
-                <div className="flex items-center gap-1 border-l border-emerald-200 pl-1.5 ml-0.5">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      const today = format(new Date(), "yyyy-MM-dd");
-                      setCompletedFromDate(today);
-                      setCompletedToDate(today);
-                    }}
-                    className={cn(
-                      "h-6 text-[10.5px] font-bold px-2 rounded-md cursor-pointer transition-colors",
-                      completedFromDate === format(new Date(), "yyyy-MM-dd") && completedToDate === format(new Date(), "yyyy-MM-dd")
-                        ? "bg-emerald-600 text-white shadow-2xs"
-                        : "text-emerald-800 hover:bg-emerald-100"
-                    )}
-                  >
-                    Hôm nay
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      const today = new Date();
-                      const d7 = new Date();
-                      d7.setDate(today.getDate() - 6);
-                      setCompletedFromDate(format(d7, "yyyy-MM-dd"));
-                      setCompletedToDate(format(today, "yyyy-MM-dd"));
-                    }}
-                    className="h-6 text-[10.5px] font-bold text-emerald-800 hover:bg-emerald-100 px-2 rounded-md cursor-pointer"
-                  >
-                    7 ngày
-                  </Button>
-                  {(completedFromDate || completedToDate) && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => {
-                        setCompletedFromDate("");
-                        setCompletedToDate("");
-                      }}
-                      className="h-6 text-[10.5px] font-bold text-rose-700 hover:bg-rose-100 px-1.5 rounded-md cursor-pointer flex items-center gap-1"
-                      title="Xóa lọc khoảng ngày"
-                    >
-                      <X className="h-3 w-3" /> Xóa
-                    </Button>
-                  )}
-                </div>
-              </div>
-            )}
+            {completed && history.controls}
 
             {/* Global Search (Matched with ProductionDispatch style) */}
             <div className="relative w-56 md:w-72">
               <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
               <Input
-                placeholder="Tìm mã bài, tên bài, chất liệu..."
+                placeholder="Tìm mã bài, mã thiết kế..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="pl-8 pr-7 h-7 text-[11px] rounded-lg border-slate-200 bg-white shadow-2xs"
@@ -832,7 +754,14 @@ export default function PrintOrdersPage() {
       </div>
 
       {/* Content Render */}
-      {isLoading ? (
+      {!completed && <QueueNotice queue={work} />}
+      {completed && history.invalid ? (
+        <p role="alert" className="text-amber-800">Ngày bắt đầu phải trước hoặc bằng ngày kết thúc.</p>
+      ) : completed && history.query.isError ? (
+        <div role="alert" className="rounded-lg border bg-white p-4">
+          Không tải được lịch sử in. <button className="underline" onClick={refetch}>Thử lại</button>
+        </div>
+      ) : !completed && work.failed && !work.items.length ? null : isLoading ? (
         <div className="py-16 text-center bg-white rounded-xl border border-slate-200">
           <Loader2 className="h-7 w-7 text-[#93631F] animate-spin mx-auto mb-2" />
           <p className="text-xs text-slate-500 font-medium">Đang tải danh sách lệnh in...</p>
@@ -840,13 +769,8 @@ export default function PrintOrdersPage() {
       ) : viewTab === "completed" ? (
         /* COMPLETED TAB VIEW - GROUPED BY COMPLETION DATE */
         <div className="space-y-3">
-          {printOrdersList.length === 0 ? (
-            <div className="bg-white rounded-xl border border-slate-200 p-12 text-center text-slate-400">
-              {completedFromDate || completedToDate
-                ? "Không tìm thấy lệnh in nào hoàn thành trong khoảng ngày đã chọn."
-                : "Chưa có lệnh in nào hoàn thành."}
-            </div>
-          ) : (
+          {history.navigation}
+          {printOrdersList.length === 0 ? history.empty : (
             groupedCompletedByDate.map((group) => (
               <div key={group.dateLabel} className="bg-white rounded-xl border border-slate-200 shadow-2xs overflow-hidden">
                 {/* Completion Date Group Header */}
@@ -953,7 +877,10 @@ export default function PrintOrdersPage() {
                             </Badge>
                           </TableCell>
                           <TableCell className="font-mono text-slate-600">
-                            {formatDateTime(item.completedAt)}
+                            {formatDateTime(item.completedAt || item.updatedAt || item.createdAt)}
+                            {!item.completedAt && <span className="block text-[10px] text-slate-500">
+                              {item.updatedAt ? "Ngày cập nhật" : "Ngày tạo"} · thiếu ngày hoàn thành
+                            </span>}
                           </TableCell>
                           <TableCell className="text-right pr-4">
                             <Button
@@ -1291,7 +1218,7 @@ export default function PrintOrdersPage() {
                     return (
                       <TableRow
                         key={item.id}
-                        draggable
+                        draggable={!incomplete}
                         onDragStart={(e) => handleDragStart(e, item.id)}
                         onDragOver={(e) => handleDragOver(e, item.id)}
                         onDrop={(e) => handleDrop(e, item.id)}
@@ -1322,7 +1249,7 @@ export default function PrintOrdersPage() {
                             {index > 0 && (
                               <button
                                 onClick={() => handleMoveToTop(item)}
-                                disabled={reorderMutation.isPending}
+                                disabled={incomplete || reorderMutation.isPending}
                                 className="p-0.5 text-amber-700 hover:bg-amber-100 rounded cursor-pointer disabled:opacity-30"
                                 title="Đẩy ngay lên vị trí số 1 (Lên đầu)"
                               >
@@ -1541,7 +1468,7 @@ export default function PrintOrdersPage() {
                   {selectedNotQueuedIds.length > 0 && (
                     <Button
                       onClick={handleEnqueueSelected}
-                      disabled={enqueueMutation.isPending}
+                      disabled={incomplete || enqueueMutation.isPending}
                       className="h-7 text-xs font-bold bg-[#854d0e] hover:bg-[#713f12] text-white px-3 rounded-lg shadow-2xs transition-all cursor-pointer"
                     >
                       {enqueueMutation.isPending ? (
@@ -1567,6 +1494,7 @@ export default function PrintOrdersPage() {
                     <TableRow className="bg-slate-50/50 hover:bg-slate-50/50 border-b border-slate-200 text-[11px] font-bold text-slate-600 uppercase">
                       <TableHead className="w-10 text-center py-2.5">
                         <Checkbox
+                          disabled={incomplete}
                           checked={isAllNotQueuedSelected}
                           onCheckedChange={handleToggleSelectAllNotQueued}
                           className="h-3.5 w-3.5 text-[#854d0e]"
@@ -1789,7 +1717,7 @@ export default function PrintOrdersPage() {
                                       <Button
                                         size="sm"
                                         onClick={() => handleEnqueueSingle(item.id)}
-                                        disabled={enqueueMutation.isPending}
+                                        disabled={incomplete || enqueueMutation.isPending}
                                         className="h-8 text-xs font-bold bg-[#854d0e] hover:bg-[#713f12] text-white rounded-lg px-3 flex items-center gap-1.5 cursor-pointer shadow-2xs"
                                         title="Thêm vào hàng chờ in"
                                       >
@@ -1883,7 +1811,7 @@ export default function PrintOrdersPage() {
             <Button
               size="sm"
               onClick={handleConfirmQuickMove}
-              disabled={reorderMutation.isPending}
+              disabled={incomplete || reorderMutation.isPending}
               className="bg-[#93631F] hover:bg-[#7a521a] text-white font-bold text-xs cursor-pointer"
             >
               {reorderMutation.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" /> : null}

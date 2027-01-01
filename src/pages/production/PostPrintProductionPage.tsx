@@ -1,3 +1,7 @@
+import { usePagedHistory } from "./PrintHistory";
+import { QueueNotice, useQueuePages } from "./QueuePages";
+import { useDebounce } from "use-debounce";
+import { API_SUFFIX } from "@/apis";
 import React, { useState, useMemo } from "react";
 import { format } from "date-fns";
 import { vi } from "date-fns/locale";
@@ -81,8 +85,6 @@ import { ImageViewerDialog } from "@/components/design/image-viewer-dialog";
 import { DatePicker } from "@/components/ui/date-picker";
 import { formatImageUrl, cn } from "@/lib/utils";
 import {
-  usePostPrintProductionOrders,
-  usePostPrintCompletedProductionOrders,
   usePostPrintCounts,
   useUpdateProductionStep,
   useProductionStepHistory,
@@ -497,6 +499,8 @@ function ProductionDieDetailModal({
   );
 }
 
+const orderId = (order: ProductionOrderResponse) => order.id;
+
 export default function PostPrintProductionPage() {
   const [searchQuery, setSearchQuery] = useState("");
   // Date filter state (format YYYY-MM-DD or empty)
@@ -539,48 +543,27 @@ export default function PostPrintProductionPage() {
     return undefined;
   }, [reportedFilter]);
 
-  const {
-    data: activePostPrintData,
-    isLoading: isLoadingActive,
-    refetch: refetchActive,
-  } = usePostPrintProductionOrders({
-    pageNumber: 1,
-    pageSize: 200,
+  const [search] = useDebounce(searchQuery.trim(), 300);
+  const completed = viewTab === "completed";
+  const queue = useQueuePages(["production-orders", "post-print"], API_SUFFIX.PRODUCTION_POST_PRINT, {
     designTypeId: selectedDesignTypeId,
-    search: searchQuery.trim() || undefined,
+    search: search || undefined,
     isQuantityReported: isQuantityReportedParam,
+  }, orderId, !completed);
+  const history = usePagedHistory<ProductionOrderResponse>(completed, search, selectedDesignTypeId, {
+    key: "production-orders", url: API_SUFFIX.PRODUCTION_POST_PRINT_COMPLETED, label: "sau in",
   });
-
-  const {
-    data: completedPostPrintData,
-    isLoading: isLoadingCompleted,
-    refetch: refetchCompleted,
-  } = usePostPrintCompletedProductionOrders({
-    pageNumber: 1,
-    pageSize: 200,
-    designTypeId: selectedDesignTypeId,
-    search: searchQuery.trim() || undefined,
-  });
-
   const updateStepMutation = useUpdateProductionStep();
-
-  const isLoading = viewTab === "processing" ? isLoadingActive : isLoadingCompleted;
-
-  const activeDisplayList = useMemo(() => {
-    if (viewTab === "processing") {
-      return activePostPrintData?.items || [];
-    }
-    return completedPostPrintData?.items || [];
-  }, [viewTab, activePostPrintData, completedPostPrintData]);
-
+  const isLoading = completed ? history.query.isLoading : queue.loading;
+  const activeDisplayList = completed ? history.query.data?.items ?? [] : queue.items;
   const handleRefreshAll = () => {
-    refetchActive();
-    refetchCompleted();
-    refetchCounts();
+    if (!completed) void queue.refresh();
+    else if (!history.invalid) void history.query.refetch();
+    void refetchCounts();
   };
 
   const getPrintCompletedDateKey = (item: ProductionOrderResponse) => {
-    const rawDate = item.printOrderCompletedAt || item.impositionCompletedAt || (item.proofingOrder as any)?.completedAt;
+    const rawDate = (completed && item.postPrintCompletedAt) || item.printOrderCompletedAt || item.impositionCompletedAt || (item.proofingOrder as any)?.completedAt;
     if (!rawDate) return "Chưa xác định ngày";
     try {
       return format(new Date(rawDate), "dd/MM/yyyy", { locale: vi });
@@ -601,7 +584,7 @@ export default function PostPrintProductionPage() {
 
     activeDisplayList.forEach((item) => {
       const dateKey = getPrintCompletedDateKey(item);
-      const rawDate = item.printOrderCompletedAt || item.impositionCompletedAt || (item.proofingOrder as any)?.completedAt;
+      const rawDate = (completed && item.postPrintCompletedAt) || item.printOrderCompletedAt || item.impositionCompletedAt || (item.proofingOrder as any)?.completedAt;
       const sortTime = rawDate ? new Date(rawDate).getTime() : 0;
 
       if (!dateMap.has(dateKey)) {
@@ -640,7 +623,7 @@ export default function PostPrintProductionPage() {
       };
     });
 
-    if (selectedDateFilter) {
+    if (!completed && selectedDateFilter) {
       try {
         const targetDateKey = format(new Date(selectedDateFilter), "dd/MM/yyyy");
         return finalSections.filter((section) => section.dateKey === targetDateKey);
@@ -650,7 +633,7 @@ export default function PostPrintProductionPage() {
     }
 
     return finalSections;
-  }, [activeDisplayList, selectedDateFilter]);
+  }, [activeDisplayList, selectedDateFilter, completed]);
 
   // Dynamically filter active process columns that actually exist in the current orders list
   const processesToRender = useMemo(() => {
@@ -701,7 +684,7 @@ export default function PostPrintProductionPage() {
   };
 
   return (
-    <div className="space-y-6 p-6 max-w-[1680px] mx-auto pb-24 font-sans text-xs">
+    <div className="space-y-3 p-3 lg:p-6 max-w-[1680px] mx-auto pb-24 font-sans text-xs">
       {/* Unified Header & Filter Toolbar */}
       <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
         {/* Top Row: Title + 2 Main Navigation Tabs (Left) + Refresh Button (Right) */}
@@ -715,7 +698,7 @@ export default function PostPrintProductionPage() {
               <h1 className="text-lg font-bold text-slate-900">Sản Xuất Sau In</h1>
             </div>
 
-            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200 ml-1">
+            <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200 ml-1">
               <button
                 onClick={() => setViewTab("processing")}
                 className={cn(
@@ -754,7 +737,7 @@ export default function PostPrintProductionPage() {
                     viewTab === "completed" ? "bg-emerald-50 text-emerald-700" : "bg-slate-200 text-slate-700"
                   )}
                 >
-                  {counts?.completed ?? 0}
+                  {completed ? history.query.data?.total ?? "…" : counts?.completed ?? "–"}
                 </span>
               </button>
             </div>
@@ -786,7 +769,9 @@ export default function PostPrintProductionPage() {
                   : "text-slate-600"
                 }`}
             >
-              Tất cả loại ({activeDisplayList.length})
+              Tất cả loại {selectedDesignTypeId == null && (completed ? history.query.data : !queue.incomplete) && (
+                <span>({completed ? history.query.data?.total : queue.total})</span>
+              )}
             </Button>
             {designTypes.map((dt) => (
               <Button
@@ -799,14 +784,14 @@ export default function PostPrintProductionPage() {
                     : "text-slate-600"
                   }`}
               >
-                {dt.name} ({dt.code})
+                {dt.name}{dt.code ? " (" + dt.code + ")" : ""}
               </Button>
             ))}
           </div>
 
           {/* Right Group: Date Filter + Search Bar */}
-          <div className="flex items-center gap-2 w-full md:w-auto shrink-0">
-            <div className="w-36 h-8 bg-white rounded-md border border-slate-200 flex items-center px-1.5 shadow-2xs">
+          <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+            {!completed && <div className="w-36 h-8 bg-white rounded-md border border-slate-200 flex items-center px-1.5 shadow-2xs">
               <DatePicker
                 value={selectedDateFilter}
                 onChange={(val) => setSelectedDateFilter(val)}
@@ -814,9 +799,9 @@ export default function PostPrintProductionPage() {
                 placeholder="Lọc ngày..."
                 className="w-full h-7 text-xs"
               />
-            </div>
+            </div>}
 
-            <div className="relative w-full md:w-64 shrink-0">
+            <div className="relative min-w-0 flex-1 md:flex-none md:w-64">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
               <Input
                 placeholder="Tìm mã bình bài, mã bài..."
@@ -829,13 +814,22 @@ export default function PostPrintProductionPage() {
         </div>
       </div>
 
-      {/* Main List Render (Matrix Table View Format) */}
-      {isLoading ? (
+      {completed ? (
+        <div className="space-y-2 rounded-lg border bg-white p-2 text-xs">
+          {history.controls}
+          {!history.invalid && !history.query.isError && history.navigation}
+        </div>
+      ) : <QueueNotice queue={queue} />}
+      {completed && history.invalid ? (
+        <p role="alert">Ngày bắt đầu phải trước hoặc bằng ngày kết thúc.</p>
+      ) : completed && history.query.isError ? (
+        <p role="alert">Không tải được lịch sử sau in. <button className="underline" onClick={handleRefreshAll}>Thử lại</button></p>
+      ) : !completed && queue.failed && !queue.items.length ? null : isLoading ? (
         <div className="py-20 text-center bg-white rounded-2xl border border-slate-200">
           <Loader2 className="h-8 w-8 text-[#93631F] animate-spin mx-auto mb-3" />
           <p className="text-xs text-slate-500 font-medium">Đang tải danh sách bài gia công sau in...</p>
         </div>
-      ) : activeDisplayList.length === 0 ? (
+      ) : completed && !activeDisplayList.length ? history.empty : !groupedByDateSections.length ? (
         <div className="bg-white rounded-2xl border border-dashed border-slate-300 py-16 px-4 text-center">
           <CheckCircle2 className="h-12 w-12 text-emerald-500 mx-auto mb-3 opacity-80" />
           <h3 className="font-bold text-slate-800 text-base mb-1">
@@ -864,7 +858,7 @@ export default function PostPrintProductionPage() {
                     <Calendar className="h-4 w-4" />
                   </div>
                   <h2 className="text-sm font-black text-slate-900 font-mono">
-                    {dateSection.dateKey}
+                    {completed ? "Hoàn thành sau in" : "Hoàn thành in"} · {dateSection.dateKey}
                   </h2>
                 </div>
                 <Badge className="bg-slate-800 text-white font-bold text-[11px] px-2.5 py-0.5">
@@ -976,6 +970,9 @@ export default function PostPrintProductionPage() {
                                     >
                                       {proofingCode}
                                     </button>
+                                    {completed && item.status === "completed" && (
+                                      <Badge variant="secondary" className="text-[10px]">LSX đã đóng</Badge>
+                                    )}
                                     {isReprint && (
                                       <Badge className="bg-fuchsia-600 text-white font-bold text-[8px] px-1 py-0 border-none inline-flex items-center gap-0.5">
                                         <RotateCcw className="h-2 w-2" /> IN LẠI

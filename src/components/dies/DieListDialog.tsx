@@ -136,8 +136,6 @@ export function DieListDialog({
       customerName: debouncedCustomerName.trim() || "",
       proofingOrderCode: debouncedProofingOrderCode.trim() || "",
       category: categoryFilter === "all" ? undefined : categoryFilter,
-      pageSize: 200, // Load up to 200 dies for 20+ cards display
-      pageNumber: 1,
     };
 
     return params;
@@ -147,7 +145,8 @@ export function DieListDialog({
     data: searchData,
     isLoading: isLoadingDies,
     error: searchError,
-  } = useSearchDies(searchParams);
+    refetch: retryDies,
+  } = useSearchDies(searchParams, true);
 
   const dies = useMemo(() => searchData?.items || [], [searchData]);
   const totalCount = searchData?.total ?? 0;
@@ -596,7 +595,7 @@ export function DieListDialog({
             ) : searchError ? (
               <div className="flex-1 flex flex-col items-center justify-center py-12 text-center">
                 <p className="text-sm font-semibold text-slate-800 mb-1">
-                  Đã xảy ra lỗi khi tải dữ liệu khuôn bế
+                  Đã xảy ra lỗi khi tải dữ liệu khuôn bế <button type="button" className="underline" onClick={() => void retryDies()}>Tải lại</button>
                 </p>
               </div>
             ) : dies.length === 0 ? (

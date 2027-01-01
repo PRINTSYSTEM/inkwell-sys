@@ -128,6 +128,89 @@ function DesignHoverContent({ design, pod, order }: { design: any; pod: any; ord
   );
 }
 
+const isReprintDesign = (pod: any) => Boolean(pod.isReprint || pod.design?.isReprint);
+const isVipDesign = (pod: any) =>
+  Boolean(pod.customerIsVip || pod.design?.customerIsVip || pod.design?.customer?.isVip);
+
+function PendingDesigns({ designs, renderCode }: {
+  designs: any[];
+  renderCode: (pod: any, index: number) => React.ReactNode;
+}) {
+  const { pinned, regular } = useMemo(() => {
+    const urgent: any[] = [];
+    const vip: any[] = [];
+    const reprints: any[] = [];
+    const regular: any[] = [];
+    for (const pod of designs) {
+      if (pod.isUrgent) urgent.push(pod);
+      else if (isVipDesign(pod)) vip.push(pod);
+      else if (isReprintDesign(pod)) reprints.push(pod);
+      else regular.push(pod);
+    }
+    return { pinned: [...urgent, ...vip, ...reprints], regular };
+  }, [designs]);
+
+  const [active, setActive] = useState(false);
+  const timer = React.useRef<number>();
+  React.useEffect(() => () => window.clearTimeout(timer.current), []);
+  const slots = Math.max(0, 3 - pinned.length);
+  const hidden = regular.length - slots;
+  if (hidden <= 0) return <>{[...pinned, ...regular].map(renderCode)}</>;
+
+  // The hint occupies one row, reused for scrolling when all three slots are pinned.
+  return (
+    <div
+      className="flex flex-col gap-1.5"
+      onPointerEnter={(event) => {
+        if (event.pointerType === "mouse") {
+          timer.current = window.setTimeout(() => setActive(true), 400);
+        }
+      }}
+      onPointerLeave={() => {
+        window.clearTimeout(timer.current);
+        setActive(false);
+      }}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget) && !event.currentTarget.matches(":hover")) {
+          setActive(false);
+        }
+      }}
+    >
+      {pinned.map(renderCode)}
+      <div
+        role="region"
+        aria-label={`Mã hàng thường (${regular.length})`}
+        tabIndex={0}
+        onFocus={(event) => {
+          if (event.target.matches(":focus-visible")) setActive(true);
+        }}
+        className={cn(
+          "flex flex-col gap-1.5 rounded cursor-auto [scrollbar-width:thin] [scrollbar-gutter:stable]",
+          active
+            ? "overflow-y-auto snap-y snap-mandatory bg-blue-100 ring-1 ring-blue-300 [scrollbar-color:#2563eb_#bfdbfe] dark:bg-blue-950 dark:ring-blue-700 dark:[scrollbar-color:#93c5fd_#1e40af] [&>*]:snap-start"
+            : "overflow-hidden",
+        )}
+        // Each code (or the hint) is h-5, separated by gap-1.5.
+        style={{ height: `${(slots + 1) * 1.25 + slots * 0.375}rem` }}
+      >
+        {(active ? regular : regular.slice(0, slots)).map((pod, i) => renderCode(pod, pinned.length + i))}
+        {!active && (
+          <span
+            className="flex h-5 shrink-0 items-center gap-1 text-[11px] font-medium text-blue-600 dark:text-blue-400"
+            onClick={(event) => {
+              event.stopPropagation();
+              setActive(true);
+            }}
+          >
+            <ChevronDown className="size-3" />
+            Còn {hidden} mã
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function DesignCodeHoverCard({
   pod,
   order,
@@ -145,8 +228,8 @@ function DesignCodeHoverCard({
   const toggleVipMutation = useToggleCustomerVip();
   const [isTogglingVip, setIsTogglingVip] = useState(false);
   const code = pod.design?.code || "—";
-  const isPodReprint = Boolean(pod.isReprint || pod.design?.isReprint);
-  const isPodVip = Boolean(pod.customerIsVip || pod.design?.customerIsVip || pod.design?.customer?.isVip);
+  const isPodReprint = isReprintDesign(pod);
+  const isPodVip = isVipDesign(pod);
   const customerId =
     pod.design?.customer?.id ??
     pod.design?.customerId ??
@@ -271,7 +354,7 @@ interface PrepressOrderRowProps {
   searchTermLower: string;
   debouncedSearchTerm: string;
   onNavigate: (id: number) => void;
-  showAllDesignsByDefault?: boolean;
+  compactPendingDesigns?: boolean;
 }
 
 export const PrepressOrderRow = React.memo(function PrepressOrderRow({
@@ -280,14 +363,14 @@ export const PrepressOrderRow = React.memo(function PrepressOrderRow({
   searchTermLower,
   debouncedSearchTerm,
   onNavigate,
-  showAllDesignsByDefault = false,
+  compactPendingDesigns = false,
 }: PrepressOrderRowProps) {
   const designs = order.proofingOrderDesigns ?? [];
   const isDieExported =
     (order.dieExports?.length ?? 0) > 0 ||
     (order.proofingOrderDies?.length ?? 0) > 0;
   const orderCodeMatches =
-    shouldShowExpand && order.code?.toLowerCase().includes(searchTermLower);
+    (shouldShowExpand || compactPendingDesigns) && order.code?.toLowerCase().includes(searchTermLower);
 
   const [viewingImageUrl, setViewingImageUrl] = useState<string | null>(null);
   const [isDesignsExpanded, setIsDesignsExpanded] = useState(false);
@@ -328,17 +411,17 @@ export const PrepressOrderRow = React.memo(function PrepressOrderRow({
     );
   }, [designs, debouncedSearchTerm]);
 
-  const showAllDesigns = showAllDesignsByDefault || searchMatchesDesignCode || isDesignsExpanded;
+  const showAllDesigns = compactPendingDesigns || searchMatchesDesignCode || isDesignsExpanded;
 
   const hasReprint = useMemo(
-    () => Boolean(order.isReprint) || designs.some((pod: any) => pod.isReprint || pod.design?.isReprint),
+    () => Boolean(order.isReprint) || designs.some(isReprintDesign),
     [order.isReprint, designs],
   );
 
   const hasVipCustomer = useMemo(
     () =>
       Boolean(order.hasVipCustomer) ||
-      designs.some((pod: any) => pod.customerIsVip || pod.design?.customerIsVip || pod.design?.customer?.isVip),
+      designs.some(isVipDesign),
     [order.hasVipCustomer, designs],
   );
 
@@ -435,6 +518,17 @@ export const PrepressOrderRow = React.memo(function PrepressOrderRow({
     return sorted.length > 0 ? sorted : ["—"];
   }, [order, designs]);
 
+  const renderCode = (pod: any, idx: number) => (
+    <DesignCodeHoverCard
+      key={pod.id || idx}
+      pod={pod}
+      order={order}
+      idx={idx}
+      debouncedSearchTerm={debouncedSearchTerm}
+      highlightText={highlightText}
+    />
+  );
+
   return (
     <>
       <TableRow
@@ -482,8 +576,13 @@ export const PrepressOrderRow = React.memo(function PrepressOrderRow({
         </TableCell>
         <TableCell className="py-3 font-semibold align-top min-w-[120px] w-32 whitespace-nowrap">
           <div className="flex flex-col gap-1">
-            <span className={cn(hasVipCustomer && "text-red-700 dark:text-red-400 font-bold")}>
-              {shouldShowExpand && orderCodeMatches
+            <span
+              className={cn(
+                order.status === "not_completed" && "max-w-[96px] whitespace-normal [overflow-wrap:anywhere] leading-5",
+                hasVipCustomer && "text-red-700 dark:text-red-400 font-bold",
+              )}
+            >
+              {orderCodeMatches
                 ? highlightText(order.code || "", debouncedSearchTerm.trim())
                 : order.code}
             </span>
@@ -529,16 +628,11 @@ export const PrepressOrderRow = React.memo(function PrepressOrderRow({
         <TableCell className="py-3 font-bold text-xs align-top min-w-[130px] w-36 text-slate-800 dark:text-slate-200">
           <div className="flex flex-col gap-1.5">
             {designs.length > 0 ? (
-              (showAllDesigns ? designs : designs.slice(0, 1)).map((pod: any, idx: number) => (
-                <DesignCodeHoverCard
-                  key={pod.id || idx}
-                  pod={pod}
-                  order={order}
-                  idx={idx}
-                  debouncedSearchTerm={debouncedSearchTerm}
-                  highlightText={highlightText}
-                />
-              ))
+              compactPendingDesigns && !debouncedSearchTerm.trim() ? (
+                <PendingDesigns designs={designs} renderCode={renderCode} />
+              ) : (
+                (showAllDesigns ? designs : designs.slice(0, 1)).map(renderCode)
+              )
             ) : (
               <span className="text-muted-foreground font-normal">—</span>
             )}

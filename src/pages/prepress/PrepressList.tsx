@@ -77,17 +77,17 @@ import {
   useCreateProofingOrder,
   useUpdateProofingOrder,
   useProofingAvailableOrderDetailsDesignTypeSummary,
-  useProofingOrders,
   useRejectDesignFromProofingOrder,
   usePaperSizes,
   useCreatePaperSize,
   proofingKeys,
 } from "@/hooks/use-proofing-order";
-import { useDesignTypeList } from "@/hooks/use-design-type";
+import { ProofingLoadNotice } from "./components/ProofingLoadNotice";
 import { useProofingSelection } from "@/hooks/useProofingSelection";
 import { useSystemSetting } from "@/hooks/use-system-setting";
 
-import { ProofingOrderListParamsSchema } from "@/Schema/params.schema";
+import { format } from "date-fns";
+import { useProofingWork, useCompletedProofingPage, useProofingTypes, useProofingMaterials } from "@/hooks/proofing-pages";
 import {
   laminationTypeLabels,
   processClassificationLabels,
@@ -108,7 +108,7 @@ import { useProofingCart } from "@/context/proofing-cart-context";
 import { MergeProofingOrderWizard } from "./components/MergeProofingOrderWizard";
 
 import { type DesignItem, getDefaultSideForDesign } from "@/types/proofing";
-import { useMaterialTypeList, useAuth } from "@/hooks";
+import { useAuth } from "@/hooks";
 import { ROLE } from "@/constants";
 import type { UserRole } from "@/Schema";
 
@@ -195,27 +195,13 @@ export default function PrepressList() {
   const [selectedMaterialTypeId, setSelectedMaterialTypeId] = useState<
     number | null
   >(null);
-  const [incompleteOrdersPage, setIncompleteOrdersPage] = useState(() => {
-    const p = searchParams.get("incompletePage");
-    const parsed = p ? parseInt(p, 10) : 1;
-    return !isNaN(parsed) && parsed >= 1 ? parsed : 1;
-  });
   const [completedOrdersPage, setCompletedOrdersPage] = useState(() => {
     const p = searchParams.get("completedPage");
     const parsed = p ? parseInt(p, 10) : 1;
     return !isNaN(parsed) && parsed >= 1 ? parsed : 1;
   });
   const [completedDateRange, setCompletedDateRange] = useState<DateRange | undefined>();
-  const [productionReturnedOrdersPage, setProductionReturnedOrdersPage] = useState(() => {
-    const p = searchParams.get("returnedPage");
-    const parsed = p ? parseInt(p, 10) : 1;
-    return !isNaN(parsed) && parsed >= 1 ? parsed : 1;
-  });
-  const [incompleteOrdersPageInput, setIncompleteOrdersPageInput] =
-    useState<string>("");
   const [completedOrdersPageInput, setCompletedOrdersPageInput] =
-    useState<string>("");
-  const [productionReturnedOrdersPageInput, setProductionReturnedOrdersPageInput] =
     useState<string>("");
   const ordersTableRef = useRef<HTMLDivElement>(null);
   const prevDesignCode = useRef(debouncedDesignCode);
@@ -223,50 +209,22 @@ export default function PrepressList() {
 
   const itemsPerPage = 10;
 
-  const incompleteQueryParams = useMemo(() => {
-    const raw = {
-      status: "not_completed",
-      code: debouncedDesignCode.trim() || null,
-      materialTypeId: selectedMaterialTypeId,
-      pageSize: 1000,
-      pageNumber: incompleteOrdersPage,
-    };
-    const parsed = ProofingOrderListParamsSchema.safeParse(raw);
-    return parsed.success ? parsed.data : {};
-  }, [debouncedDesignCode, selectedMaterialTypeId, incompleteOrdersPage]);
-
-  const completedQueryParams = useMemo(() => {
-    const raw = {
-      status: "completed",
-      code: debouncedDesignCode.trim() || null,
-      materialTypeId: selectedMaterialTypeId,
-      pageSize: completedDateRange ? 9999 : itemsPerPage,
-      pageNumber: completedDateRange ? 1 : completedOrdersPage,
-    };
-    const parsed = ProofingOrderListParamsSchema.safeParse(raw);
-    return parsed.success ? parsed.data : {};
-  }, [debouncedDesignCode, selectedMaterialTypeId, completedOrdersPage, completedDateRange]);
-
-  const productionReturnedQueryParams = useMemo(() => {
-    const raw = {
-      status: "production_returned",
-      code: debouncedDesignCode.trim() || null,
-      materialTypeId: selectedMaterialTypeId,
-      pageSize: itemsPerPage,
-      pageNumber: productionReturnedOrdersPage,
-    };
-    const parsed = ProofingOrderListParamsSchema.safeParse(raw);
-    return parsed.success ? parsed.data : {};
-  }, [debouncedDesignCode, selectedMaterialTypeId, productionReturnedOrdersPage]);
-
-  const { data: incompleteOrdersResp, isLoading: loadingIncompleteOrders } =
-    useProofingOrders(incompleteQueryParams);
-
-  const { data: completedOrdersResp, isLoading: loadingCompletedOrders } =
-    useProofingOrders(completedQueryParams);
-
-  const { data: productionReturnedOrdersResp, isLoading: loadingProductionReturnedOrders } =
-    useProofingOrders(productionReturnedQueryParams);
+  const filters = {
+    code: debouncedDesignCode.trim() || undefined,
+    materialTypeId: selectedMaterialTypeId ?? undefined,
+  };
+  const incompleteQuery = useProofingWork("not_completed", filters, !onlyCompleted);
+  const returnedQuery = useProofingWork("production_returned", filters, !onlyCompleted);
+  const from = completedDateRange?.from;
+  const completedQuery = useCompletedProofingPage({
+    ...filters,
+    pageNumber: completedOrdersPage,
+    fromDate: from && format(from, "yyyy-MM-dd"),
+    toDate: from && format(completedDateRange?.to ?? from, "yyyy-MM-dd"),
+  });
+  const { data: incompleteOrdersResp, isLoading: loadingIncompleteOrders } = incompleteQuery;
+  const { data: completedOrdersResp, isLoading: loadingCompletedOrders } = completedQuery;
+  const { data: productionReturnedOrdersResp, isLoading: loadingProductionReturnedOrders } = returnedQuery;
 
   const sortProofingOrdersByCodeDesc = (orders: ProofingOrder[]): ProofingOrder[] => {
     return [...orders].sort((a, b) => {
@@ -299,35 +257,7 @@ export default function PrepressList() {
     return sortProofingOrdersByCodeDesc(items as unknown as ProofingOrder[]);
   }, [incompleteOrdersResp?.items]);
 
-  const rawCompletedOrders = useMemo<ProofingOrder[]>(() => {
-    const items = completedOrdersResp?.items;
-    if (!items || !Array.isArray(items)) return [];
-    return sortProofingOrdersByCodeDesc(items as unknown as ProofingOrder[]);
-  }, [completedOrdersResp?.items]);
-
-  const filteredCompletedOrders = useMemo(() => {
-    if (!rawCompletedOrders) return [];
-    if (!completedDateRange || !completedDateRange.from) return rawCompletedOrders;
-
-    const fromDate = new Date(completedDateRange.from);
-    fromDate.setHours(0, 0, 0, 0);
-    const toDate = new Date(completedDateRange.to || completedDateRange.from);
-    toDate.setHours(23, 59, 59, 999);
-
-    return rawCompletedOrders.filter((order) => {
-      const dateStr = order.completedAt || order.updatedAt;
-      if (!dateStr) return false;
-      const orderDate = new Date(dateStr);
-      return orderDate >= fromDate && orderDate <= toDate;
-    });
-  }, [rawCompletedOrders, completedDateRange]);
-
-  const completedOrders = useMemo(() => {
-    if (!completedDateRange) return filteredCompletedOrders;
-    const startIndex = (completedOrdersPage - 1) * itemsPerPage;
-    return filteredCompletedOrders.slice(startIndex, startIndex + itemsPerPage);
-  }, [filteredCompletedOrders, completedOrdersPage, completedDateRange]);
-
+  const completedOrders = useMemo(() => completedOrdersResp?.items ?? [], [completedOrdersResp]);
   const productionReturnedOrders = useMemo<ProofingOrder[]>(() => {
     const items = productionReturnedOrdersResp?.items;
     if (!items || !Array.isArray(items)) return [];
@@ -371,18 +301,13 @@ export default function PrepressList() {
   }, [currentNumberSetting, incompleteOrdersResp, completedOrdersResp, productionReturnedOrdersResp]);
 
   const incompleteTotalCount = incompleteOrdersResp?.total ?? 0;
-  const incompleteTotalPages =
-    Math.ceil(incompleteTotalCount / itemsPerPage) || 1;
-
   const completedTotalCount = completedOrdersResp?.total ?? 0;
-  const filteredCompletedTotalCount = completedDateRange ? filteredCompletedOrders.length : completedTotalCount;
-  const completedTotalPages = completedDateRange
-    ? Math.ceil(filteredCompletedTotalCount / itemsPerPage) || 1
-    : Math.ceil(completedTotalCount / itemsPerPage) || 1;
+  const completedTotalPages = Math.max(1, completedOrdersResp?.totalPages ?? 1);
+  useEffect(() => {
+    if (completedOrdersResp && completedOrdersPage > completedTotalPages) setCompletedOrdersPage(1);
+  }, [completedOrdersResp, completedOrdersPage, completedTotalPages]);
 
   const productionReturnedTotalCount = productionReturnedOrdersResp?.total ?? 0;
-  const productionReturnedTotalPages =
-    Math.ceil(productionReturnedTotalCount / itemsPerPage) || 1;
 
   const isSearchActiveAndEmpty = useMemo(() => {
     if (loadingIncompleteOrders || loadingCompletedOrders || loadingProductionReturnedOrders) return false;
@@ -403,16 +328,8 @@ export default function PrepressList() {
   ]);
 
   useEffect(() => {
-    setIncompleteOrdersPageInput(incompleteOrdersPage.toString());
-  }, [incompleteOrdersPage]);
-
-  useEffect(() => {
     setCompletedOrdersPageInput(completedOrdersPage.toString());
   }, [completedOrdersPage]);
-
-  useEffect(() => {
-    setProductionReturnedOrdersPageInput(productionReturnedOrdersPage.toString());
-  }, [productionReturnedOrdersPage]);
 
   // Sync page states to searchParams
   useEffect(() => {
@@ -420,13 +337,12 @@ export default function PrepressList() {
       const next = new URLSearchParams(prev);
       let changed = false;
 
-      const pIncomplete = incompleteOrdersPage > 1 ? incompleteOrdersPage.toString() : null;
-      if (next.get("incompletePage") !== pIncomplete) {
-        if (pIncomplete) next.set("incompletePage", pIncomplete);
-        else next.delete("incompletePage");
-        changed = true;
+      for (const key of ["incompletePage", "returnedPage"]) {
+        if (next.has(key)) {
+          next.delete(key);
+          changed = true;
+        }
       }
-
       const pCompleted = completedOrdersPage > 1 ? completedOrdersPage.toString() : null;
       if (next.get("completedPage") !== pCompleted) {
         if (pCompleted) next.set("completedPage", pCompleted);
@@ -434,20 +350,14 @@ export default function PrepressList() {
         changed = true;
       }
 
-      const pReturned = productionReturnedOrdersPage > 1 ? productionReturnedOrdersPage.toString() : null;
-      if (next.get("returnedPage") !== pReturned) {
-        if (pReturned) next.set("returnedPage", pReturned);
-        else next.delete("returnedPage");
-        changed = true;
-      }
 
       return changed ? next : prev;
     }, { replace: true });
-  }, [incompleteOrdersPage, completedOrdersPage, productionReturnedOrdersPage, setSearchParams]);
+  }, [completedOrdersPage, setSearchParams]);
 
   useEffect(() => {
     if (ordersTableRef.current) ordersTableRef.current.scrollTop = 0;
-  }, [incompleteOrdersPage, completedOrdersPage, productionReturnedOrdersPage]);
+  }, [completedOrdersPage]);
 
   useEffect(() => {
     if (
@@ -455,26 +365,13 @@ export default function PrepressList() {
       prevMaterialTypeId.current !== selectedMaterialTypeId
     ) {
       // reset orders pagination when list filters change
-      setIncompleteOrdersPage(1);
-      setIncompleteOrdersPageInput("1");
       setCompletedOrdersPage(1);
       setCompletedOrdersPageInput("1");
-      setProductionReturnedOrdersPage(1);
-      setProductionReturnedOrdersPageInput("1");
 
       prevDesignCode.current = debouncedDesignCode;
       prevMaterialTypeId.current = selectedMaterialTypeId;
     }
   }, [debouncedDesignCode, selectedMaterialTypeId]);
-
-  const handleIncompletePageInputBlur = () => {
-    const page = parseInt(incompleteOrdersPageInput, 10);
-    if (!isNaN(page) && page >= 1 && page <= incompleteTotalPages) {
-      setIncompleteOrdersPage(page);
-    } else {
-      setIncompleteOrdersPageInput(incompleteOrdersPage.toString());
-    }
-  };
 
   const handleCompletedPageInputBlur = () => {
     const page = parseInt(completedOrdersPageInput, 10);
@@ -485,14 +382,6 @@ export default function PrepressList() {
     }
   };
 
-  const handleProductionReturnedPageInputBlur = () => {
-    const page = parseInt(productionReturnedOrdersPageInput, 10);
-    if (!isNaN(page) && page >= 1 && page <= productionReturnedTotalPages) {
-      setProductionReturnedOrdersPage(page);
-    } else {
-      setProductionReturnedOrdersPageInput(productionReturnedOrdersPage.toString());
-    }
-  };
 
   // ===== Waiting designs data (when filters active) =====
   const selectedDesignTypeId =
@@ -501,10 +390,6 @@ export default function PrepressList() {
   const designCodeForApi =
     debouncedDesignCode.trim().length > 0 ? debouncedDesignCode : null;
 
-  const [designsPage, setDesignsPage] = useState(1);
-  const [designsPageInput, setDesignsPageInput] = useState<string>("");
-  const designsTableRef = useRef<HTMLDivElement>(null);
-  const designsPageSize = 50;
 
   const materialTypeIdForApi = currentMaterialTypeId
     ? currentMaterialTypeId
@@ -512,7 +397,7 @@ export default function PrepressList() {
       ? selectedMaterialTypes[0]
       : null;
 
-  const { data: designTypesData } = useDesignTypeList({ status: "active" });
+  const { data: designTypesData, ...typesQuery } = useProofingTypes();
 
   // Resolve real designTypeId + isMetaline for the 4 Nhãn/Túi tabs (BE supports isMetaline query param)
   const { designTypeIdForApi, isMetalineForApi } = useMemo(() => {
@@ -557,7 +442,7 @@ export default function PrepressList() {
 
   const isSearchingByDesignCode = debouncedDesignCode.trim().length > 0;
 
-  const { data: availableDesignsData, isLoading: isLoadingDesigns } =
+  const { data: availableDesignsData, isLoading: isLoadingDesigns, ...availableQuery } =
     useAvailableOrderDetailsForProofing(
       viewMode === "designs" || isSearchActiveAndEmpty || isSearchingByDesignCode
         ? {
@@ -565,14 +450,12 @@ export default function PrepressList() {
           designTypeId: viewMode === "designs" ? designTypeIdForApi : null,
           isMetaline: viewMode === "designs" ? isMetalineForApi : undefined,
           designCode: designCodeForApi,
-          pageNumber: designsPage,
-          pageSize: designsPageSize,
         }
         : undefined,
     );
 
   const [materialSelected, setMaterialSelected] = useState<number | null>(null);
-  const { data: materialTypesData } = useMaterialTypeList({ status: "active", pageSize: 100 });
+  const { data: materialTypesData, ...materialsQuery } = useProofingMaterials();
 
   // Material types for orders list filter
   const materialTypeOptionsForOrders = useMemo(() => {
@@ -586,36 +469,9 @@ export default function PrepressList() {
   }, [materialTypesData]);
 
   const designsTotalCount = availableDesignsData?.total ?? 0;
-  const designsTotalPages = availableDesignsData?.totalPages ?? 1;
-
-  useEffect(() => {
-    setDesignsPageInput(designsPage.toString());
-  }, [designsPage]);
-
-  useEffect(() => {
-    if (designsTableRef.current) designsTableRef.current.scrollTop = 0;
-  }, [designsPage]);
-
-  useEffect(() => {
-    setDesignsPage(1);
-    setDesignsPageInput("1");
-  }, [
-    selectedDesignTypeId,
-    materialTypeIdForApi,
-    debouncedDesignCode,
-  ]);
-
-  const handleDesignsPageInputBlur = () => {
-    const page = parseInt(designsPageInput, 10);
-    if (!isNaN(page) && page >= 1 && page <= designsTotalPages) {
-      setDesignsPage(page);
-    } else {
-      setDesignsPageInput(designsPage.toString());
-    }
-  };
 
   // ===== Filter option sources =====
-  const { data: designTypesCount = [] } =
+  const { data: designTypesCount = [], ...summaryQuery } =
     useProofingAvailableOrderDetailsDesignTypeSummary(true);
 
   const designTypeOptions = useMemo(() => {
@@ -687,14 +543,12 @@ export default function PrepressList() {
     // material options will be reloaded for that design type.
     setSelectedDesignTypes(ids);
     setSelectedMaterialTypes([]);
-    setIncompleteOrdersPage(1);
     setCompletedOrdersPage(1);
     updateUrlFilter(ids.length > 0 ? ids[0] : null, null);
   };
 
   const handleMaterialTypeChange = (ids: number[]) => {
     setSelectedMaterialTypes(ids);
-    setIncompleteOrdersPage(1);
     setCompletedOrdersPage(1);
 
     let targetDtId = selectedDesignTypes.length > 0 ? selectedDesignTypes[0] : null;
@@ -768,7 +622,7 @@ export default function PrepressList() {
   const [paperSizeId, setPaperSizeId] = useState("custom");
   const [customPaperSize, setCustomPaperSize] = useState("");
   const [configNotes, setConfigNotes] = useState("");
-  const { data: paperSizesData } = usePaperSizes();
+  const { data: paperSizesData, ...paperQuery } = usePaperSizes();
   const paperSizes = paperSizesData || [];
   const { mutate: createPaperSizeMutate, loading: isCreatingPaperSize } =
     useCreatePaperSize();
@@ -996,8 +850,6 @@ export default function PrepressList() {
     setSelectedDesignTypes([]);
     setSelectedMaterialTypes([]);
     setDesignCode("");
-    setDesignsPage(1);
-    setDesignsPageInput("1");
     setViewMode("orders");
     clearSelection();
     updateUrlFilter(null, null);
@@ -1139,13 +991,13 @@ export default function PrepressList() {
                             value={designCode}
                             onChange={(e) => {
                               setDesignCode(e.target.value);
-                              setIncompleteOrdersPage(1);
                               setCompletedOrdersPage(1);
                             }}
                           />
                         </div>
                       </div>
-
+                      <ProofingLoadNotice queries={[incompleteQuery, returnedQuery, completedQuery,
+                        availableQuery, summaryQuery, typesQuery, materialsQuery, paperQuery]} />
                       <PrepressOrdersHeader
                         onlyCompleted={onlyCompleted}
                         designCode={designCode}
@@ -1175,6 +1027,10 @@ export default function PrepressList() {
                         canSelect={canSelect}
                         onToggle={handleToggleDesign}
                         isLoadingDesigns={isLoadingDesigns}
+                        designError={availableQuery.isError}
+                        incompleteError={incompleteQuery.isError}
+                        completedError={completedQuery.isError}
+                        returnedError={returnedQuery.isError}
                         // New props for split orders
                         hasActiveFilters={viewMode === "designs"}
                         incompleteOrders={incompleteOrders}
@@ -1183,22 +1039,9 @@ export default function PrepressList() {
                         loadingIncomplete={loadingIncompleteOrders}
                         loadingCompleted={loadingCompletedOrders}
                         loadingProductionReturned={loadingProductionReturnedOrders}
-                        incompletePage={incompleteOrdersPage}
-                        setIncompletePage={setIncompleteOrdersPage}
                         completedPage={completedOrdersPage}
                         setCompletedPage={setCompletedOrdersPage}
-                        productionReturnedPage={productionReturnedOrdersPage}
-                        setProductionReturnedPage={setProductionReturnedOrdersPage}
-                        incompleteTotalPages={incompleteTotalPages}
                         completedTotalPages={completedTotalPages}
-                        productionReturnedTotalPages={productionReturnedTotalPages}
-                        incompleteOrdersPageInput={incompleteOrdersPageInput}
-                        setIncompleteOrdersPageInput={
-                          setIncompleteOrdersPageInput
-                        }
-                        handleIncompletePageInputBlur={
-                          handleIncompletePageInputBlur
-                        }
                         completedOrdersPageInput={completedOrdersPageInput}
                         setCompletedOrdersPageInput={
                           setCompletedOrdersPageInput
@@ -1206,15 +1049,8 @@ export default function PrepressList() {
                         handleCompletedPageInputBlur={
                           handleCompletedPageInputBlur
                         }
-                        productionReturnedOrdersPageInput={productionReturnedOrdersPageInput}
-                        setProductionReturnedOrdersPageInput={
-                          setProductionReturnedOrdersPageInput
-                        }
-                        handleProductionReturnedPageInputBlur={
-                          handleProductionReturnedPageInputBlur
-                        }
                         incompleteTotalCount={incompleteTotalCount}
-                        completedTotalCount={filteredCompletedTotalCount}
+                        completedTotalCount={completedTotalCount}
                         completedDateRange={completedDateRange}
                         setCompletedDateRange={setCompletedDateRange}
                         productionReturnedTotalCount={productionReturnedTotalCount}
@@ -1269,15 +1105,7 @@ export default function PrepressList() {
                           clearSelection();
                           setIsMergeWizardOpen(true);
                         }}
-                        // Designs Pagination props
-                        designsPage={designsPage}
-                        setDesignsPage={setDesignsPage}
-                        designsTotalPages={designsTotalPages}
-                        designsPageInput={designsPageInput}
-                        setDesignsPageInput={setDesignsPageInput}
-                        handleDesignsPageInputBlur={handleDesignsPageInputBlur}
                         designsTotalCount={designsTotalCount}
-                        designsPageSize={designsPageSize}
                       />
 
                       {(selectedMaterialTypeId || designCode.trim()) && (
@@ -1289,7 +1117,6 @@ export default function PrepressList() {
                             onClick={() => {
                               setDesignCode("");
                               setSelectedMaterialTypeId(null);
-                              setIncompleteOrdersPage(1);
                               setCompletedOrdersPage(1);
                             }}
                           >

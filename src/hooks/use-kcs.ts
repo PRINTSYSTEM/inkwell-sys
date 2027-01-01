@@ -7,6 +7,7 @@ export interface KcsProductionOrderResponse {
   status: string | null;
   proofingOrderId: number;
   proofingOrderCode: string | null;
+  kcsCompletedAt?: string | null;
   proofingOrderCompletedAt: string | null;
   designTypeId: number | null;
   designTypeName: string | null;
@@ -28,6 +29,7 @@ export interface KcsProductionOrderResponse {
     designCode: string | null;
     designName: string | null;
     designImageUrl: string | null;
+    isDecalSet?: boolean;
     designThumbnailUrl?: string | null;
     customerId: number | null;
     customerCode: string | null;
@@ -79,6 +81,10 @@ export interface KcsDesignTypeSummaryResponse {
 }
 
 export interface KcsDesignTypeSummaryParams {
+  tab?: "processing" | "completed";
+  search?: string;
+  fromDate?: string;
+  toDate?: string;
   proofingCompletedFromDate?: string;
   proofingCompletedToDate?: string;
 }
@@ -110,8 +116,10 @@ export const useKcsProductionOrders = (params: KcsProductionOrdersParams) => {
 };
 
 // 2. Fetch KCS design type summary
-export const useKcsDesignTypeSummary = (params: KcsDesignTypeSummaryParams) => {
+export const useKcsDesignTypeSummary = (params: KcsDesignTypeSummaryParams, enabled = true) => {
   return useQuery<KcsDesignTypeSummaryResponse[]>({
+    enabled,
+    staleTime: 0,
     queryKey: ["kcs-design-type-summary", params],
     queryFn: async () => {
       const res = await apiRequest.get<KcsDesignTypeSummaryResponse[]>(
