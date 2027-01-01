@@ -98,7 +98,7 @@ export default function MyWorkPage() {
   const work = useDesignWork(true, searchQuery);
   const { status: statusFilter, setStatus: setStatusFilter, items: filteredDesigns,
     loading: isLoading, tableContainerRef } = work;
-  const statuses = (Object.keys(designStatusConfig) as DesignStatusKey[]).filter(work.accepts);
+  const statuses = (Object.keys(designStatusConfig) as DesignStatusKey[]);
   const total = work.stats ? Object.values(work.stats.byStatus).reduce((n, count) => n + count, 0) : "–";
 
   const getStatusInfo = (design: DesignResponse) => {
@@ -119,6 +119,7 @@ export default function MyWorkPage() {
           </h1>
         </div>
         <div className="flex items-center gap-2 shrink-0">
+          {work.calendar}
           <Button
             onClick={() => setCreateDialogOpen(true)}
             className="gap-2 font-semibold shadow-md shrink-0 h-8 text-sm"
@@ -129,9 +130,9 @@ export default function MyWorkPage() {
         </div>
       </div>
 
-      {work.controls}
+      {work.notice}
       {/* Stats Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2 mb-3 shrink-0 px-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 mb-3 shrink-0 px-3">
         <Card
           className={`cursor-pointer transition-all p-1 px-1.5 border hover:border-slate-350 ${statusFilter === "all" ? "ring-2 ring-primary bg-slate-50 dark:bg-slate-900" : "hover:shadow-md bg-card"
             }`}
@@ -204,9 +205,9 @@ export default function MyWorkPage() {
       </div>
 
       {/* Toolbar */}
-      <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between bg-card border rounded-lg p-3 mb-3 shrink-0">
+      <div className="flex flex-wrap gap-2 items-center bg-card border rounded-lg p-3 mb-3 shrink-0">
         {/* Search */}
-        <div className="relative flex-1 max-w-md">
+        <div className="relative flex-1 min-w-[210px] max-w-md">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
           <Input
             placeholder="Tìm theo mã, tên, loại thiết kế..."
@@ -218,6 +219,7 @@ export default function MyWorkPage() {
 
         {/* Filters */}
         <div className="flex items-center gap-2">
+          {work.datePicker}
           <Select
             value={statusFilter}
             onValueChange={(v) => {
@@ -240,7 +242,7 @@ export default function MyWorkPage() {
             </SelectContent>
           </Select>
 
-          {(searchQuery || statusFilter !== "all" || work.history) && (
+          {(searchQuery || statusFilter !== "all" || work.custom) && (
               <Button
                 variant="ghost"
                 size="sm"
@@ -288,7 +290,7 @@ export default function MyWorkPage() {
             </TableHeader>
             <TableBody>
               {isLoading ? (
-                <TableSkeleton cols={8} rows={10} rowHeight="h-14" />
+                <TableSkeleton cols={9} rows={10} rowHeight="h-14" />
               ) : filteredDesigns.length > 0 ? (
                 filteredDesigns.map((design) => {
                   const { config, Icon } = getStatusInfo(design);
@@ -296,7 +298,7 @@ export default function MyWorkPage() {
                   return (
                     <TableRow
                       key={design.id}
-                      className="hover:bg-muted/50 cursor-pointer h-14"
+                      className={cn("hover:bg-muted/50 cursor-pointer h-14", design.status === "returned" && "bg-red-50 dark:bg-red-950/30")}
                       onClick={() => navigate(`/design/detail/${design.id}`)}
                     >
                       {/* Image thumbnail */}
@@ -413,7 +415,7 @@ export default function MyWorkPage() {
                 })
               ) : (
                 <TableRow>
-                  <TableCell colSpan={8} className="text-center py-12">
+                  <TableCell colSpan={9} className="text-center py-12">
                     <div className="flex flex-col items-center justify-center text-muted-foreground">
                       <Palette className="w-10 h-10 mb-2 opacity-50" />
                       {work.empty}
