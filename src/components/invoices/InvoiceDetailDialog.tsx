@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState } from "react";
 import { format } from "date-fns";
 import { vi } from "date-fns/locale";
 import {
@@ -39,7 +39,7 @@ import {
   useVoidInvoice,
   useDeleteInvoice,
 } from "@/hooks/use-invoice";
-import { useOrder } from "@/hooks/use-order";
+import { invoiceDescription as getFormattedDescription } from "@/lib/invoice-description";
 import { formatCurrency } from "@/lib/status-utils";
 import { StatusBadge } from "@/components/ui/status-badge";
 import {
@@ -85,52 +85,6 @@ export function InvoiceDetailDialog({
   const [isVoidDialogOpen, setIsVoidDialogOpen] = useState(false);
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
 
-  const orderIds = useMemo(() => {
-    if (!invoice?.orders) return [];
-    return Array.from(
-      new Set(invoice.orders.map((o) => o.orderId).filter(Boolean))
-    );
-  }, [invoice?.orders]);
-
-  const orderId1 = orderIds[0] || null;
-  const orderId2 = orderIds[1] || null;
-  const { data: order1 } = useOrder(orderId1, !!orderId1);
-  const { data: order2 } = useOrder(orderId2, !!orderId2);
-
-  const orderDetailsMap = useMemo(() => {
-    const map = new Map<number, any>();
-    const addOrder = (order: any) => {
-      if (!order?.orderDetails) return;
-      for (const d of order.orderDetails) {
-        if (d.id) {
-          map.set(d.id, d);
-        }
-      }
-    };
-    addOrder(order1);
-    addOrder(order2);
-    return map;
-  }, [order1, order2]);
-
-  const getFormattedDescription = (item: any) => {
-    let desc = item.productName || item.description || "—";
-
-    if (item.designCode && !desc.includes(item.designCode)) {
-      desc += ` (${item.designCode})`;
-    }
-
-    if (item.orderDetailId) {
-      const detail = orderDetailsMap.get(item.orderDetailId);
-      if (detail && detail.length && detail.width) {
-        const sizeStr = `(${detail.length}x${detail.width}cm)`;
-        if (!desc.includes(sizeStr)) {
-          desc += ` ${sizeStr}`;
-        }
-      }
-    }
-
-    return desc;
-  };
 
   const handleExportExcel = async () => {
     if (!invoice?.id) return;
@@ -307,7 +261,7 @@ export function InvoiceDetailDialog({
                         <TableHead className="text-right w-24 text-xs font-bold">Đơn giá</TableHead>
                         <TableHead className="text-right w-24 text-xs font-bold">Thành tiền</TableHead>
                         <TableHead className="text-right w-20 text-xs font-bold">
-                          VAT {invoice.taxRate ? `${(invoice.taxRate * 100).toFixed(0)}%` : "8%"}
+                          VAT {invoice.taxRate != null ? `${(invoice.taxRate * 100).toFixed(0)}%` : "—"}
                         </TableHead>
                         <TableHead className="text-right w-28 text-xs font-bold">Tổng cộng</TableHead>
                       </TableRow>

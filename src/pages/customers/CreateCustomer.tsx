@@ -1,3 +1,4 @@
+import { ScrapRateInput, DEFAULT_SCRAP_RATE } from "@/components/customers/ScrapRateInput";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -45,7 +46,7 @@ export default function CreateCustomer() {
     phone: "",
     email: "",
     address: "",
-    scrapRate: 0.005,
+    scrapRate: DEFAULT_SCRAP_RATE,
     type: "company",
     maxDebt: 200000000,
   });
@@ -128,7 +129,7 @@ export default function CreateCustomer() {
       address: form.address?.trim() || undefined,
       type: form.type || undefined,
       // Ensure scrapRate is sent to API. Default to 0.005 when not provided.
-      scrapRate: form.scrapRate ?? 0.005,
+      scrapRate: form.scrapRate ?? DEFAULT_SCRAP_RATE,
       // Only send maxDebt if user has permission
       ...(canEditDebt && {
         maxDebt: Number(form.maxDebt) || 0,
@@ -379,6 +380,11 @@ export default function CreateCustomer() {
                   className={`min-h-16 text-sm resize-none ${getError("address") ? "border-destructive" : ""}`}
                 />
                 <FormFieldError error={getError("address")} />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs font-medium">Tỷ lệ bù hao</Label>
+                <ScrapRateInput value={form.scrapRate} onChange={(rate) => handleInput("scrapRate", rate)} />
+                <FormFieldError error={getError("scrapRate")} />
               </div>
             </div>
           </div>

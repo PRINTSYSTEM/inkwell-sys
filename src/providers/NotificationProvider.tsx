@@ -93,6 +93,9 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({
         });
       }
 
+      if (!isPushOnlySync) {
+        void queryClient.invalidateQueries({ queryKey: ["notifications"] });
+      }
       switch (message.type) {
         case "PrintOrderStatusChanged": {
           // Invalidate các query liên quan màn điều lệnh + màn lệnh in
@@ -118,7 +121,6 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({
         case "CustomerDebtWarning":
           // Làm mới danh sách thông báo công nợ, thông báo chung và số lượng trên chuông
           queryClient.invalidateQueries({ queryKey: debtNotificationKeys.all });
-          queryClient.invalidateQueries({ queryKey: ["notifications"] });
           break;
 
         case "OrderStatusChanged":
@@ -137,11 +139,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({
           queryClient.invalidateQueries({ queryKey: ["production-orders"] });
           break;
 
-        default:
-          if (!isPushOnlySync) {
-            queryClient.invalidateQueries({ queryKey: ["notifications"] });
-          }
-          break;
+
       }
     };
 

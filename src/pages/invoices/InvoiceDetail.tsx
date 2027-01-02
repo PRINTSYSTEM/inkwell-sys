@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState } from "react";
 import { Link, useParams, useNavigate } from "react-router-dom";
 import { format } from "date-fns";
 import { vi } from "date-fns/locale";
@@ -51,8 +51,9 @@ import {
   useExportInvoice,
   useVoidInvoice,
   useDeleteInvoice,
+  invoiceErrorMessage,
 } from "@/hooks/use-invoice";
-import { useOrder } from "@/hooks/use-order";
+import { invoiceDescription as getFormattedDescription } from "@/lib/invoice-description";
 import { formatCurrency } from "@/lib/status-utils";
 import { StatusBadge } from "@/components/ui/status-badge";
 import {
@@ -93,32 +94,6 @@ export default function InvoiceDetailPage() {
   const [isVoidDialogOpen, setIsVoidDialogOpen] = useState(false);
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
 
-  const orderIds = useMemo(() => {
-    if (!invoice?.orders) return [];
-    return Array.from(
-      new Set(invoice.orders.map((o) => o.orderId).filter(Boolean)),
-    );
-  }, [invoice?.orders]);
-
-  const orderId1 = orderIds[0] || null;
-  const orderId2 = orderIds[1] || null;
-  const { data: order1 } = useOrder(orderId1, !!orderId1);
-  const { data: order2 } = useOrder(orderId2, !!orderId2);
-
-  const orderDetailsMap = useMemo(() => {
-    const map = new Map<number, any>();
-    const addOrder = (order: any) => {
-      if (!order?.orderDetails) return;
-      for (const d of order.orderDetails) {
-        if (d.id) {
-          map.set(d.id, d);
-        }
-      }
-    };
-    addOrder(order1);
-    addOrder(order2);
-    return map;
-  }, [order1, order2]);
   function InfoItem({
     label,
     value,
@@ -158,89 +133,6 @@ export default function InvoiceDetailPage() {
       </div>
     );
   }
-  const convertMmToCmDimensions = (dims: string | null | undefined): string => {
-    if (!dims) return "";
-    const clean = dims.replace(/^\(|\)$/g, "").trim();
-    if (!clean) return "";
-
-    const lowerClean = clean.toLowerCase();
-    const hasCm = lowerClean.includes("cm");
-    const hasDecimals = clean.split(/[xX*]/).some(part => part.includes("."));
-
-    if (hasCm || hasDecimals) {
-      const cleanNoCm = clean.replace(/cm/gi, "").trim();
-      return `(${cleanNoCm}cm)`;
-    }
-
-    const parts = clean.split(/[xX*]/);
-    const convertedParts = parts.map(part => {
-      const trimmed = part.trim();
-      const num = parseFloat(trimmed);
-      if (!isNaN(num)) {
-        return (num / 10).toString().replace(/\.0$/, "");
-      }
-      return trimmed;
-    });
-
-    return `(${convertedParts.join("x")}cm)`;
-  };
-
-  const getFormattedDimensions = (design: any) => {
-    if (!design) return "";
-    
-    if (design.dimensions) {
-      return convertMmToCmDimensions(design.dimensions);
-    }
-
-    const parts: number[] = [];
-    if (design.length) parts.push(design.length);
-    if (design.width) parts.push(design.width);
-    if (design.height) parts.push(design.height);
-
-    if (parts.length > 0) {
-      const cmParts = parts.map((num) =>
-        (num / 10).toString().replace(/\.0$/, ""),
-      );
-      return `(${cmParts.join("x")}cm)`;
-    }
-    return "";
-  };
-
-  const getFormattedDescription = (item: any) => {
-    const desc = item.description || "";
-    
-    let sizeStr = "";
-    if (item.dimensions) {
-      sizeStr = convertMmToCmDimensions(item.dimensions);
-    }
-
-    if (!sizeStr && item.orderDetailId) {
-      const detail = orderDetailsMap.get(item.orderDetailId);
-      if (detail && detail.design) {
-        sizeStr = getFormattedDimensions(detail.design);
-      }
-    }
-
-    if (!sizeStr) return desc;
-
-    const detail = item.orderDetailId ? orderDetailsMap.get(item.orderDetailId) : null;
-    const code = detail?.design?.code;
-    if (code) {
-      const escCode = code.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&");
-      const codeRegex = new RegExp(`\\s*\\(${escCode}\\)`);
-      if (codeRegex.test(desc)) {
-        return desc.replace(codeRegex, ` ${sizeStr} (${code})`);
-      }
-    }
-
-    const genericCodeRegex = /\s*(\([A-Za-z0-9-]+\))$/;
-    if (genericCodeRegex.test(desc)) {
-      return desc.replace(genericCodeRegex, ` ${sizeStr} $1`);
-    }
-
-    return `${desc} ${sizeStr}`;
-  };
-
   const handleExportPDF = async () => {
     if (!invoice?.id) return;
     try {
@@ -278,11 +170,11 @@ if (isError || !invoice) {
         <AlertCircle className="h-12 w-12 mx-auto text-destructive" />
 
         <h1 className="text-xl font-semibold">
-          Không tìm thấy hóa đơn
+          {isError ? "Chưa tải được hóa đơn" : "Không tìm thấy hóa đơn"}
         </h1>
 
         <p className="text-muted-foreground">
-          Hóa đơn không tồn tại hoặc đã bị xóa
+          {isError ? invoiceErrorMessage(error, `tải hóa đơn #${id}`) : "Hãy kiểm tra mã hóa đơn trong danh sách."}
         </p>
 
         <Link to="/accounting">
@@ -449,9 +341,9 @@ if (isError || !invoice) {
                     </TableHead>
                     <TableHead className="text-right w-24">
                       VAT{" "}
-                      {invoice.taxRate
+                      {invoice.taxRate != null
                         ? `${(invoice.taxRate * 100).toFixed(0)}%`
-                        : "8%"}
+                        : "—"}
                     </TableHead>
                     <TableHead className="text-right w-28">Tổng cộng</TableHead>
                   </TableRow>
@@ -515,9 +407,9 @@ if (isError || !invoice) {
 
                         <TableCell className="text-right tabular-nums font-medium">
                           {formatCurrency(lineAmount)}
-                          {item.discountPercent && item.discountPercent > 0 && (
+                          {(item.discountPercent ?? 0) > 0 && (
                             <div className="text-[10px] text-orange-600 font-normal">
-                              GiÃ¡ÂºÂ£m {item.discountPercent}%
+                              Giảm {item.discountPercent}%
                             </div>
                           )}
                         </TableCell>
@@ -573,8 +465,8 @@ if (isError || !invoice) {
                     </div>
                   </div>
 
-                  <div className="text-right font-medium tabular-nums">
-                    {order.amount ? formatCurrency(order.amount) : "Ã¢â‚¬â€"}
+                  <div className="text-right font-medium tabular-nums" title="Tiền hàng trước VAT và chiết khấu chung của hóa đơn">
+                    {order.amount != null ? formatCurrency(order.amount) : "—"}
                   </div>
                 </div>
               ))}

@@ -49,7 +49,7 @@ import {
   useExportOrderDeliveryNote,
 } from "@/hooks/use-order";
 import { useCreateAccountingForOrder } from "@/hooks/use-accounting";
-import { useCreateInvoice } from "@/hooks/use-invoice";
+import { invoiceErrorMessage, useCreateInvoice } from "@/hooks/use-invoice";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
@@ -400,7 +400,6 @@ export function InvoiceList() {
         orderIds: Array.from(selectedOrderIds),
         billToCustomerId: billToCustomerId || undefined,
         invoiceNumber: invoiceNumber,
-        taxRate: 0.08,
         notes: "",
       });
 
@@ -489,11 +488,9 @@ export function InvoiceList() {
         {isError && (
           <Alert variant="destructive">
             <AlertCircle className="h-4 w-4" />
-            <AlertTitle>Lỗi kết nối</AlertTitle>
+            <AlertTitle>Chưa tải được danh sách</AlertTitle>
             <AlertDescription>
-              {error instanceof Error
-                ? error.message
-                : "Không thể tải dữ liệu. Vui lòng thử lại."}
+              {invoiceErrorMessage(error, "tải danh sách đơn hàng")}
             </AlertDescription>
           </Alert>
         )}

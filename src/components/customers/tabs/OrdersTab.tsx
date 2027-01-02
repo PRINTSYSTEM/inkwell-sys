@@ -139,7 +139,7 @@ export function OrdersTab({ customerId, isActive = true }: OrdersTabProps) {
                 {data?.items.map((order) => {
                   const orderId = order.orderId || 0;
                   const totalBeforeVat = order.totalAmount ?? 0;
-                  const totalAfterVat = Math.round(totalBeforeVat * 1.08);
+                  const totalAfterVat = order.vatRate == null ? null : Math.round(totalBeforeVat * (1 + order.vatRate));
 
                   return (
                     <TableRow
@@ -168,7 +168,7 @@ export function OrdersTab({ customerId, isActive = true }: OrdersTabProps) {
                         {totalBeforeVat > 0 ? formatCurrency(totalBeforeVat) : "—"}
                       </TableCell>
                       <TableCell className="text-right font-bold tabular-nums text-slate-900 dark:text-stone-100">
-                        {totalBeforeVat > 0 ? formatCurrency(totalAfterVat) : "—"}
+                        {totalBeforeVat > 0 && totalAfterVat != null ? formatCurrency(totalAfterVat) : "—"}
                       </TableCell>
                       <TableCell onClick={(e) => e.stopPropagation()}>
                         <Button

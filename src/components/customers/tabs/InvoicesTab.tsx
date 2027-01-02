@@ -104,7 +104,7 @@ export function InvoicesTab({ customerId, isActive = true }: InvoicesTabProps) {
                   <TableHead className="text-xs">Số HĐ</TableHead>
                   <TableHead className="text-xs">Ngày tạo</TableHead>
                   <TableHead className="text-xs">Trạng thái</TableHead>
-                  <TableHead className="text-xs text-right">VAT 8%</TableHead>
+                  <TableHead className="text-xs text-right">VAT</TableHead>
                   <TableHead className="text-xs w-[50px]"></TableHead>
                 </TableRow>
               </TableHeader>

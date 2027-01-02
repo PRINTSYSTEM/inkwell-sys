@@ -242,7 +242,7 @@ export default function AccountingOrderDetail() {
   const { mutate: approveDebt, loading: isApprovingDebt } = useApproveDebt();
 
   // Fetch invoices for this order
-  const { data: invoicesData } = useInvoicesByOrder(
+  const { data: invoicesData, isError: invoiceError, refetch: reloadInvoices } = useInvoicesByOrder(
     order?.id || null,
     undefined,
     !!order?.id,
@@ -266,7 +266,7 @@ export default function AccountingOrderDetail() {
 
   const getOrderDocCode = () => {
     if (order?.invoiceNumber) return order.invoiceNumber;
-    const firstInvoice = invoicesData?.items?.[0];
+    const firstInvoice = invoicesData?.items?.find(i => i.status === "issued");
     if (firstInvoice?.invoiceNumber) return firstInvoice.invoiceNumber;
 
     const dateObj = order?.createdAt ? new Date(order.createdAt) : new Date();
@@ -317,6 +317,8 @@ export default function AccountingOrderDetail() {
         const item = rawItem as InvoiceItem;
         return {
           ...item,
+          invoiceNumber: invoice.invoiceNumber,
+          invoiceStatus: invoice.statusName || invoice.status,
           // Find matching order detail for image/design info
           orderDetail: order?.orderDetails?.find(
             (od) => od.id === item.orderDetailId,
@@ -830,7 +832,6 @@ export default function AccountingOrderDetail() {
         const invoiceData: CreateInvoiceRequest = {
           orderIds: [order.id],
           invoiceNumber: "1",
-          taxRate: 0.08,
           notes: order.note || null,
         };
 
@@ -1663,6 +1664,11 @@ export default function AccountingOrderDetail() {
                       ) : null}
                     </TabsTrigger>
                   </TabsList>
+                  {invoiceError && (
+                    <Button variant="outline" size="sm" onClick={() => void reloadInvoices()}>
+                      Chưa tải đủ hóa đơn · Thử lại
+                    </Button>
+                  )}
                 </div>
 
                 <TabsContent value="order" className="mt-0">
@@ -1946,10 +1952,10 @@ export default function AccountingOrderDetail() {
                             <TableHead>Mô tả</TableHead>
                             <TableHead className="text-center">ĐVT</TableHead>
                             <TableHead className="text-center">
-                              Số lượng
+                              SL trên HĐ
                             </TableHead>
-                            <TableHead className="text-center">
-                              SL thực tính
+                            <TableHead className="text-center" title="Số lượng thực tính của sản phẩm trong đơn, không cộng lại theo từng hóa đơn">
+                              SL thực tính trong đơn
                             </TableHead>
                             <TableHead className="text-right">
                               Đơn giá
@@ -1986,6 +1992,9 @@ export default function AccountingOrderDetail() {
                                 </TableCell>
                                 <TableCell>
                                   <p className="font-medium">
+                                    <span className="block text-xs text-muted-foreground">
+                                      {item.invoiceNumber} · {item.invoiceStatus}
+                                    </span>
                                     {item.description ||
                                       item.orderDetail?.design?.designName ||
                                       "—"}
@@ -2019,7 +2028,7 @@ export default function AccountingOrderDetail() {
                                 colSpan={7}
                                 className="text-center text-muted-foreground py-8"
                               >
-                                Không có sản phẩm nào trong hóa đơn
+                                {invoicesData?.items?.length ? "Chưa xác định được dòng hàng thuộc đơn này. Vui lòng xem chi tiết hóa đơn." : "Không có sản phẩm nào trong hóa đơn"}
                               </TableCell>
                             </TableRow>
                           )}

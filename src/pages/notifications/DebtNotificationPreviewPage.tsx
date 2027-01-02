@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
+import { inboxError } from "@/hooks/use-inbox";
 import { useDebtNotificationPreview, useMarkDebtNotificationRead } from "@/hooks/use-debt-notification";
 import { format } from "date-fns";
 import { vi } from "date-fns/locale";
@@ -28,10 +29,10 @@ export default function DebtNotificationPreviewPage() {
   const { mutate: markAsRead } = useMarkDebtNotificationRead();
 
   React.useEffect(() => {
-    if (notificationId) {
+    if (notificationId && rawData) {
       markAsRead(notificationId);
     }
-  }, [notificationId, markAsRead]);
+  }, [notificationId, markAsRead, rawData]);
 
   const formatDate = (dateStr: string | null | undefined) => {
     if (!dateStr) return "—";
@@ -63,7 +64,7 @@ export default function DebtNotificationPreviewPage() {
             <AlertCircle className="h-12 w-12 text-destructive mx-auto mb-4" />
             <h2 className="text-xl font-bold text-destructive mb-2">Không thể tải thông báo</h2>
             <p className="text-muted-foreground">
-              {error instanceof Error ? error.message : "Đã xảy ra lỗi khi lấy dữ liệu thông báo."}
+              {inboxError(error, "tải nội dung thông báo công nợ")}
             </p>
           </CardContent>
         </Card>

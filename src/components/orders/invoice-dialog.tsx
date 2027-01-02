@@ -29,7 +29,7 @@ export function InvoiceDialog({
   orderId,
   isCustomerInfoComplete = true,
 }: InvoiceDialogProps) {
-  const { data: invoices, isLoading, refetch } = useInvoicesByOrder(
+  const { data: invoices, isLoading, isError, refetch } = useInvoicesByOrder(
     orderId,
     undefined, // params (optional)
     open // enabled
@@ -79,6 +79,8 @@ export function InvoiceDialog({
               <p className="text-sm text-muted-foreground text-center py-4">
                 Đang tải...
               </p>
+            ) : isError ? (
+              <Button variant="outline" onClick={() => void refetch()}>Chưa tải đủ hóa đơn · Thử lại</Button>
             ) : invoicesList.length > 0 ? (
               invoicesList.map((invoice) => (
                 <div
