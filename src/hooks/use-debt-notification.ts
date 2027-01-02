@@ -1,4 +1,5 @@
 // src/hooks/use-debt-notification.ts
+import { useAuthContext } from "@/context/auth-context";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/http";
 import { API_SUFFIX } from "@/apis";
@@ -40,8 +41,9 @@ export const debtNotificationKeys = {
 // Lấy danh sách thông báo công nợ
 
 export const useDebtNotifications = (params?: DebtNotificationListParams) => {
+  const { user } = useAuthContext();
   return useQuery({
-    queryKey: debtNotificationKeys.list(params),
+    queryKey: [...debtNotificationKeys.list(params), user?.id],
     queryFn: async () => {
       const normalizedParams = normalizeParams(
         (params ?? {}) as Record<string, unknown>
@@ -84,6 +86,7 @@ export const useCreateDebtNotification = () => {
         queryKey: debtNotificationKeys.all,
       });
 
+      void queryClient.invalidateQueries({ queryKey: ["notifications", "inbox"] });
       return result;
     } catch (err: unknown) {
       const error = err as {
@@ -147,7 +150,8 @@ export const useMarkDebtNotificationRead = () => {
       return res.data;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: debtNotificationKeys.all });
+      queryClient.invalidateQueries({ queryKey: ["debt-notifications", "list"] });
+      queryClient.invalidateQueries({ queryKey: ["notifications", "inbox"] });
     },
     onError: () => {
       toast.error("Không thể đánh dấu thông báo là đã đọc");
@@ -167,7 +171,8 @@ export const useMarkAllDebtNotificationsRead = () => {
       return res.data;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: debtNotificationKeys.all });
+      queryClient.invalidateQueries({ queryKey: ["debt-notifications", "list"] });
+      queryClient.invalidateQueries({ queryKey: ["notifications", "inbox"] });
       toast.success("Đã đánh dấu tất cả thông báo là đã đọc");
     },
     onError: () => {

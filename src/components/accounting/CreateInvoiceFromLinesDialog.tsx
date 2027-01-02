@@ -1,4 +1,5 @@
 // src/components/accounting/CreateInvoiceFromLinesDialog.tsx
+import { invoiceLineAmount } from "./invoice-values";
 import { useState, useMemo, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import {
@@ -19,6 +20,7 @@ import { Separator } from "@/components/ui/separator";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import {
+  invoiceErrorMessage,
   useBillableItems,
   useCreateInvoiceFromLines,
 } from "@/hooks/use-invoice";
@@ -161,7 +163,7 @@ export function CreateInvoiceFromLinesDialog({
   }, [filterType, selectedMonth, selectedDateRange]);
 
   // Use local selection billToCustomerId if available, otherwise fall back to customerId prop
-  const { data: billableItems, isLoading, refetch } = useBillableItems(
+  const { data: billableItems, isLoading, error: billableError, refetch } = useBillableItems(
     {
       customerId: billToCustomerId || customerId || undefined,
       fromDate: apiDateParams.fromDate,
@@ -180,11 +182,12 @@ export function CreateInvoiceFromLinesDialog({
     }
   }, [open, refetch, billToCustomerId, apiDateParams.fromDate, apiDateParams.toDate]);
 
-  const createInvoiceMutation = useCreateInvoiceFromLines();
+  const createInvoiceMutation = useCreateInvoiceFromLines(() => setSelectedLines(new Map()));
 
   // Reset form when dialog closes
   const handleOpenChange = (open: boolean) => {
     if (!open) {
+      createInvoiceMutation.reset();
       setSelectedLines(new Map());
       setSearchQuery("");
       setCustomerSearchOpen(false);
@@ -431,15 +434,18 @@ export function CreateInvoiceFromLinesDialog({
   // Calculate totals
   const totals = useMemo(() => {
     let subTotal = 0;
+    const rates = new Set<number>();
+    let missingRate = false;
 
     selectedLines.forEach((line, deliveryLineId) => {
       const item = billableItems?.find(
         (i) => i.deliveryLineId === deliveryLineId
       );
-      if (item && item.unitPrice) {
-        const linePrice = item.unitPrice || 0;
+      if (item?.vatRate == null) missingRate = true;
+      else rates.add(item.vatRate);
+      if (item) {
         const lineQty = line.invoiceQty || 0;
-        let lineTotal = linePrice * lineQty;
+        let lineTotal = invoiceLineAmount(item, lineQty);
         if (line.discountPercent != null && line.discountPercent > 0) {
           lineTotal = lineTotal * (1 - line.discountPercent / 100);
         }
@@ -449,11 +455,13 @@ export function CreateInvoiceFromLinesDialog({
 
     return {
       subTotal,
+      rate: !missingRate && rates.size === 1 ? [...rates][0] : null,
+      missingRate,
     };
   }, [selectedLines, billableItems]);
 
   const handleSubmit = async () => {
-    if (selectedLines.size === 0) {
+    if (selectedLines.size === 0 || totals.rate == null) {
       return;
     }
 
@@ -463,14 +471,13 @@ export function CreateInvoiceFromLinesDialog({
       discountPercent: null,
       discountAmount: null,
       discountReason: null,
-      taxRate: 0.08,
+      taxRate: totals.rate,
       notes: notes || null,
       buyerName: buyerName || null,
       buyerCompanyName: buyerCompanyName || null,
       buyerTaxCode: buyerTaxCode || null,
       buyerAddress: buyerAddress || null,
       buyerEmail: buyerEmail || null,
-      issuedAt: new Date().toISOString(),
     };
 
     try {
@@ -496,6 +503,12 @@ export function CreateInvoiceFromLinesDialog({
             Tạo hóa đơn
           </DialogTitle>
         </DialogHeader>
+
+        {createInvoiceMutation.error && (
+          <div role="alert" className="mx-5 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-900">
+            {invoiceErrorMessage(createInvoiceMutation.error, "tạo hóa đơn nháp", true)}
+          </div>
+        )}
 
         {/* Body */}
         <div className="flex-1 min-h-0 grid grid-cols-[1.05fr_0.95fr]">
@@ -597,6 +610,11 @@ export function CreateInvoiceFromLinesDialog({
                   <div className="flex items-center justify-center py-10">
                     <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
                   </div>
+                ) : billableError ? (
+                  <div role="alert" className="space-y-2 py-6 text-center text-sm text-destructive">
+                    <p>{invoiceErrorMessage(billableError, "tải các dòng giao hàng chờ xuất hóa đơn")}</p>
+                    <Button type="button" variant="outline" onClick={() => refetch()}>Tải lại</Button>
+                  </div>
                 ) : filteredItems.length === 0 ? (
                   <div className="text-center py-10 text-sm text-muted-foreground">
                     {billToCustomerId
@@ -688,8 +706,7 @@ export function CreateInvoiceFromLinesDialog({
                                 <div className="text-muted-foreground">Thành tiền</div>
                                 <div className="font-bold tabular-nums">
                                   {formatCurrency(
-                                    (item.unitPrice || 0) *
-                                    (item.remainingToInvoice || 0)
+                                    invoiceLineAmount(item, item.remainingToInvoice || 0)
                                   )}
                                 </div>
                               </div>
@@ -843,14 +860,21 @@ export function CreateInvoiceFromLinesDialog({
                       <span className="font-bold text-slate-800">{formatCurrency(totals.subTotal)}</span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-muted-foreground">VAT (8%):</span>
-                      <span className="font-bold text-slate-800">{formatCurrency(totals.subTotal * 0.08)}</span>
+                      <span className="text-muted-foreground">VAT {totals.rate != null && `(${Math.round(totals.rate * 100)}%)`}:</span>
+                      <span className="font-bold text-slate-800">{totals.rate == null ? "—" : formatCurrency(totals.subTotal * totals.rate)}</span>
                     </div>
                     <Separator />
                     <div className="flex justify-between text-sm font-bold text-blue-600">
                       <span>Tổng cộng:</span>
-                      <span>{formatCurrency(totals.subTotal * 1.08)}</span>
+                      <span>{totals.rate == null ? "—" : formatCurrency(totals.subTotal + totals.subTotal * totals.rate)}</span>
                     </div>
+                    {selectedLines.size > 0 && totals.rate == null && (
+                      <p role="alert" className="text-sm text-destructive">
+                        {totals.missingRate
+                          ? "Chưa xác định được VAT. Kiểm tra ngày giao thực tế và tải lại dữ liệu."
+                          : "Các đợt giao khác thuế suất VAT. Vui lòng tách hóa đơn theo từng mức thuế."}
+                      </p>
+                    )}
                   </CardContent>
                 </Card>
               </div>
@@ -871,8 +895,8 @@ export function CreateInvoiceFromLinesDialog({
           <Button
             onClick={handleSubmit}
             disabled={
-              createInvoiceMutation.isPending ||
-              selectedLines.size === 0
+              createInvoiceMutation.isPending || !!billableError ||
+              totals.rate == null
             }
           >
             {createInvoiceMutation.isPending ? (

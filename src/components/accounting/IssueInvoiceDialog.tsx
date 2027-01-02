@@ -12,9 +12,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Loader2, FileCheck, Building2 } from "lucide-react";
-import { format } from "date-fns";
+import { invoiceTimeInput, invoiceTimestamp } from "./invoice-values";
 import { useCustomers } from "@/hooks/use-customer";
-import { useIssueInvoice } from "@/hooks/use-invoice";
+import { invoiceErrorMessage, useIssueInvoice } from "@/hooks/use-invoice";
 import {
   Select,
   SelectContent,
@@ -39,11 +39,11 @@ export function IssueInvoiceDialog({
 }: IssueInvoiceDialogProps) {
   const [invoiceNumber, setInvoiceNumber] = useState<string>("");
   const [issuedAt, setIssuedAt] = useState<string>(
-    format(new Date(), "yyyy-MM-dd'T'HH:mm")
+    invoiceTimeInput()
   );
   const [parentCompanyId, setParentCompanyId] = useState<string>("none");
 
-  const issueInvoiceMutation = useIssueInvoice();
+  const issueInvoiceMutation = useIssueInvoice(() => handleOpenChange(false));
   const { data: customersData } = useCustomers({ pageSize: 100 });
   const customers = (customersData?.items || []).filter(c => c.companyName);
 
@@ -51,7 +51,7 @@ export function IssueInvoiceDialog({
   useEffect(() => {
     if (open) {
       setInvoiceNumber(currentInvoiceNumber || "");
-      setIssuedAt(format(new Date(), "yyyy-MM-dd'T'HH:mm"));
+      setIssuedAt(invoiceTimeInput());
       setParentCompanyId("none");
     }
   }, [open, currentInvoiceNumber]);
@@ -66,7 +66,7 @@ export function IssueInvoiceDialog({
         id: invoiceId,
         data: {
           invoiceNumber: invoiceNumber.trim(),
-          issuedAt: issuedAt ? new Date(issuedAt).toISOString() : undefined,
+          issuedAt: issuedAt ? invoiceTimestamp(issuedAt) : undefined,
           parentCompanyId: parentCompanyId === "none" ? undefined : Number(parentCompanyId),
         },
       });
@@ -77,9 +77,10 @@ export function IssueInvoiceDialog({
   };
 
   const handleOpenChange = (newOpen: boolean) => {
+    if (!newOpen) issueInvoiceMutation.reset();
     if (!newOpen && !issueInvoiceMutation.isPending) {
       setInvoiceNumber("");
-      setIssuedAt(format(new Date(), "yyyy-MM-dd'T'HH:mm"));
+      setIssuedAt(invoiceTimeInput());
       setParentCompanyId("none");
     }
     onOpenChange(newOpen);
@@ -161,6 +162,11 @@ export function IssueInvoiceDialog({
           </div>
         </div>
 
+        {issueInvoiceMutation.error && (
+          <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-900">
+            {invoiceErrorMessage(issueInvoiceMutation.error, "phát hành hóa đơn", true)}
+          </div>
+        )}
         <DialogFooter>
           <Button
             variant="outline"

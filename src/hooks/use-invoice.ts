@@ -1,5 +1,7 @@
 // src/hooks/use-invoice.ts
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { isAxiosError } from "axios";
+import { allPages } from "@/lib/all-pages";
+import { type QueryClient, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/http";
 import { API_SUFFIX } from "@/apis";
 import { normalizeParams } from "@/apis/util.api";
@@ -20,6 +22,59 @@ import type {
   InvoicBillableItemsParams,
   InvoicesVoidParams,
 } from "@/Schema";
+
+// The controller returns camelCase, while the exception middleware uses PascalCase.
+type InvoiceErrorBody = {
+  error?: string;
+  Error?: string;
+  message?: string;
+  errors?: Record<string, string[]>;
+  traceId?: string;
+};
+
+export function invoiceErrorMessage(error: unknown, action: string, writing = false) {
+  const title = `Không thể ${action}.`;
+  const check = writing ? " Hãy kiểm tra danh sách hóa đơn trước khi gửi lại để tránh trùng." : "";
+  const response = isAxiosError<InvoiceErrorBody>(error) ? error.response : undefined;
+  const status = response?.status;
+  const data = response?.data;
+  const raw = data?.error || data?.Error || data?.message;
+  const message = typeof raw === "string" ? raw.trim() : "";
+  const code = message.match(/ERR-\d{6}-[A-F0-9]{4}/i)?.[0] || data?.traceId;
+  const report = `Hãy chụp thông báo này gửi kỹ thuật. ${code ? "Mã tra cứu " + code : "Thời điểm " + new Date().toLocaleString("vi-VN")}`;
+
+  if (isAxiosError(error) && !response) {
+    const reason = error.code === "ECONNABORTED" || error.code === "ETIMEDOUT"
+      ? "Máy chủ chưa phản hồi kịp."
+      : "Không nhận được phản hồi từ máy chủ. Hãy kiểm tra kết nối mạng.";
+    return `Chưa nhận được kết quả khi ${action}. ${reason}${check} Nếu vẫn gặp lỗi, hãy chụp màn hình gửi kỹ thuật.`;
+  }
+  if (status === 401) return `${title} Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.`;
+  if (status === 403) return `${title} Tài khoản chưa có quyền thực hiện thao tác này. Hãy liên hệ quản trị viên.`;
+  if (status === 404) return `${title} Không tìm thấy dữ liệu yêu cầu. Hãy tải lại danh sách và kiểm tra mã đã chọn.`;
+  if (status === 429) return `${title} Có quá nhiều yêu cầu cùng lúc. Hãy đợi một lát rồi thử lại.`;
+  if (status === 400 || status === 409 || status === 422) {
+    if (message && /[À-ỹ]/u.test(message) && !/stack trace|exception|SQL|<html|có (một |1 )?lỗi (đã )?(đang )?xảy ra/i.test(message)) {
+      return `${title} ${message}`;
+    }
+    if (status === 409) return `${title} Dữ liệu hóa đơn đã thay đổi. Hãy kiểm tra lại danh sách trước khi tiếp tục.`;
+    if (data?.errors) {
+      const fields = Object.keys(data.errors).join(" ");
+      if (/InvoiceNumber/i.test(fields)) return `${title} Hãy kiểm tra lại số hóa đơn đã nhập.`;
+      if (/IssuedAt/i.test(fields)) return `${title} Ngày phát hành không hợp lệ. Hãy chọn lại ngày.`;
+      if (/InvoiceQty|Lines/i.test(fields)) return `${title} Hãy chọn dòng giao hàng và nhập số lượng xuất là số nguyên lớn hơn 0.`;
+      return `${title} Thông tin gửi lên không hợp lệ. Hãy kiểm tra số hóa đơn, ngày và số lượng đã nhập. ${report}`;
+    }
+  }
+  const reason = status === 502 || status === 503 || status === 504
+    ? "Máy chủ tạm thời không phản hồi."
+    : status && status >= 500 ? "Máy chủ gặp lỗi khi xử lý yêu cầu." : "Ứng dụng chưa xác nhận được kết quả.";
+  return `Chưa xác nhận được kết quả khi ${action}. ${reason}${check} ${report}`;
+}
+
+function showInvoiceError(error: unknown, action: string, writing = true) {
+  toast.error(invoiceErrorMessage(error, action, writing), { duration: 15000, closeButton: true });
+}
 
 // ================== GET INVOICES ==================
 // GET /invoices
@@ -71,7 +126,13 @@ export const useInvoicesByOrder = (
   return useQuery({
     queryKey: ["invoices", "by-order", orderId, params],
     enabled: enabled && !!orderId,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
+      if (!params) {
+        const items = await allPages<InvoiceResponse>(
+          API_SUFFIX.INVOICES_BY_ORDER(orderId as number), {}, signal, invoice => invoice.id
+        );
+        return { items, total: items.length, page: 1, size: items.length, totalPages: 1 };
+      }
       const normalizedParams = normalizeParams(
         (params ?? {}) as Record<string, unknown>
       );
@@ -111,7 +172,7 @@ export const useCreateInvoice = () => {
       toast.success("Tạo hóa đơn thành công");
     },
     onError: (error: Error) => {
-      toast.error(`Lỗi: ${error.message}`);
+      showInvoiceError(error, "tạo hóa đơn");
     },
   });
 };
@@ -146,7 +207,7 @@ export const useUpdateInvoice = () => {
       toast.success("Cập nhật hóa đơn thành công");
     },
     onError: (error: Error) => {
-      toast.error(`Lỗi: ${error.message}`);
+      showInvoiceError(error, "cập nhật hóa đơn");
     },
   });
 };
@@ -173,7 +234,7 @@ export const useExportInvoice = () => {
       toast.success("Xuất hóa đơn thành công");
     },
     onError: (error: Error) => {
-      toast.error(`Lỗi: ${error.message}`);
+      showInvoiceError(error, "tải tệp Excel hóa đơn", false);
     },
   });
 };
@@ -221,7 +282,7 @@ export const useCreateInvoiceFromOrder = () => {
       toast.success("Tạo hóa đơn từ đơn hàng thành công");
     },
     onError: (error: Error) => {
-      toast.error(`Lỗi: ${error.message}`);
+      showInvoiceError(error, "tạo hóa đơn từ đơn hàng");
     },
   });
 };
@@ -248,7 +309,15 @@ export const useBillableItems = (params?: InvoicBillableItemsParams) => {
 
 // ================== CREATE INVOICE FROM LINES ==================
 // POST /invoices/from-lines
-export const useCreateInvoiceFromLines = () => {
+function handleInvoiceConflict(error: Error, client: QueryClient, onConflict: () => void, id?: number) {
+  if (!isAxiosError(error) || error.response?.status !== 409) return;
+  onConflict();
+  refreshLinkedOrders(client);
+  void client.invalidateQueries({ queryKey: ["invoices"] });
+  if (id != null) void client.invalidateQueries({ queryKey: ["invoice", id] });
+}
+
+export const useCreateInvoiceFromLines = (onConflict: () => void) => {
   const queryClient = useQueryClient();
 
   return useMutation({
@@ -265,14 +334,20 @@ export const useCreateInvoiceFromLines = () => {
       toast.success("Tạo hóa đơn từ dòng hàng thành công");
     },
     onError: (error: Error) => {
-      toast.error(`Lỗi: ${error.message}`);
+      handleInvoiceConflict(error, queryClient, onConflict);
     },
   });
 };
 
 // ================== ISSUE INVOICE ==================
 // PUT /invoices/{id}/issue
-export const useIssueInvoice = () => {
+function refreshLinkedOrders(queryClient: QueryClient) {
+  for (const key of ["orders", "customerOrders", "billable-items"]) {
+    void queryClient.invalidateQueries({ queryKey: [key] });
+  }
+}
+
+export const useIssueInvoice = (onConflict: () => void) => {
   const queryClient = useQueryClient();
 
   return useMutation({
@@ -290,12 +365,14 @@ export const useIssueInvoice = () => {
       return res.data;
     },
     onSuccess: (data, variables) => {
+      refreshLinkedOrders(queryClient);
       queryClient.invalidateQueries({ queryKey: ["invoice", variables.id] });
       queryClient.invalidateQueries({ queryKey: ["invoices"] });
       toast.success("Phát hành hóa đơn thành công");
     },
-    onError: (error: Error) => {
-      toast.error(`Lỗi: ${error.message}`);
+    onError: (error: Error, variables) => {
+      handleInvoiceConflict(error, queryClient, onConflict, variables.id);
+      if (isAxiosError(error) && error.response?.status === 409) showInvoiceError(error, "phát hành hóa đơn");
     },
   });
 };
@@ -325,7 +402,7 @@ export const useUpdateEInvoiceInfo = () => {
       toast.success("Cập nhật thông tin hóa đơn điện tử thành công");
     },
     onError: (error: Error) => {
-      toast.error(`Lỗi: ${error.message}`);
+      showInvoiceError(error, "cập nhật thông tin hóa đơn điện tử");
     },
   });
 };
@@ -349,12 +426,13 @@ export const useVoidInvoice = () => {
       return res.data;
     },
     onSuccess: (data, variables) => {
+      refreshLinkedOrders(queryClient);
       queryClient.invalidateQueries({ queryKey: ["invoice", variables.id] });
       queryClient.invalidateQueries({ queryKey: ["invoices"] });
       toast.success("Hủy hóa đơn thành công");
     },
     onError: (error: Error) => {
-      toast.error(`Lỗi: ${error.message}`);
+      showInvoiceError(error, "hủy hóa đơn");
     },
   });
 };
@@ -369,11 +447,12 @@ export const useDeleteInvoice = () => {
       await apiRequest.delete(API_SUFFIX.INVOICE_BY_ID(id));
     },
     onSuccess: () => {
+      refreshLinkedOrders(queryClient);
       queryClient.invalidateQueries({ queryKey: ["invoices"] });
       toast.success("Xóa hóa đơn thành công");
     },
     onError: (error: Error) => {
-      toast.error(`Lỗi xóa hóa đơn: ${error.message}`);
+      showInvoiceError(error, "xóa hóa đơn");
     },
   });
 };

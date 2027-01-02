@@ -1,528 +1,169 @@
-import React, { useState, useMemo, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
-import {
-  Bell,
-  CheckCheck,
-  AlertCircle,
-  Info,
-  CheckCircle,
-  AlertTriangle,
-  Search,
-  X,
-  Clock,
-  Trash2,
-  Eye,
-  TrendingUp,
-} from "lucide-react";
-import { Card, CardContent } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import {
-  useNotifications,
-  useDeleteNotification,
-  useMarkNotificationAsRead,
-  useMarkAllNotificationsAsRead,
-} from "@/hooks/use-notifications";
-import {
-  useDebtNotifications,
-  useDebtNotificationPreview,
-  useMarkDebtNotificationRead,
-  useMarkAllDebtNotificationsRead,
-} from "@/hooks/use-debt-notification";
-import { useNotification } from "@/hooks/use-notification";
-import { toast } from "sonner";
-import type { NotificationType } from "@/Schema/notification.schema";
+import { useEffect, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import { Bell, CheckCheck, Check, Clock3, Search, Trash2, AlertTriangle, FileText, ChevronLeft, ChevronRight } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
+import { vi } from "date-fns/locale";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
+import { useInbox, itemKey, typeName, urgent, inboxError, type InboxItem, type InboxAction } from "@/hooks/use-inbox";
+import { cn } from "@/lib/utils";
 
-// Mock data for now - will be replaced with API data
-import { mockNotifications } from "@/lib/mockData/data/notifications";
-import type { Notification as MockNotification } from "@/types";
+const tabs = ["Tất cả", "Chưa đọc", "Đã đọc"];
+const cleanup = [
+  [0, "Xóa tất cả đã đọc"], [7, "Xóa thông báo cũ hơn 7 ngày"],
+  [30, "Xóa thông báo cũ hơn 30 ngày"], [90, "Xóa thông báo cũ hơn 90 ngày"],
+] as const;
+const selectClass = "h-9 min-w-0 rounded-md border bg-background px-2 text-sm focus:ring-2 focus:ring-primary";
 
-// Map mock notification type to schema type
-const mapMockTypeToSchemaType = (
-  type: "warning" | "info" | "error" | "success"
-): NotificationType => {
-  const mapping: Record<string, NotificationType> = {
-    warning: "alert",
-    info: "update",
-    error: "alert",
-    success: "update",
-  };
-  return mapping[type] || "update";
-};
-
-// Icon mapping
-const typeIcons = {
-  system: Bell,
-  assignment: CheckCircle,
-  performance: TrendingUp,
-  attendance: Clock,
-  deadline: AlertTriangle,
-  approval: CheckCircle,
-  announcement: Info,
-  reminder: Clock,
-  alert: AlertCircle,
-  update: Info,
-};
-
-// Color mapping for notification types
-const typeColors: Record<string, string> = {
-  system: "text-blue-600 bg-blue-50 border-blue-200",
-  assignment: "text-green-600 bg-green-50 border-green-200",
-  performance: "text-purple-600 bg-purple-50 border-purple-200",
-  attendance: "text-orange-600 bg-orange-50 border-orange-200",
-  deadline: "text-red-600 bg-red-50 border-red-200",
-  approval: "text-blue-600 bg-blue-50 border-blue-200",
-  announcement: "text-indigo-600 bg-indigo-50 border-indigo-200",
-  reminder: "text-yellow-600 bg-yellow-50 border-yellow-200",
-  alert: "text-red-600 bg-red-50 border-red-200",
-  update: "text-gray-600 bg-gray-50 border-gray-200",
-};
-
-function NotificationCenter() {
+export default function NotificationCenter() {
+  const [page, setPage] = useState(1);
+  const [tab, setTab] = useState(0);
+  const [type, setType] = useState("");
+  const [input, setInput] = useState("");
+  const [search, setSearch] = useState("");
+  const [detail, setDetail] = useState<InboxItem | null>(null);
+  const location = useLocation();
   const navigate = useNavigate();
-  const { isConnected } = useNotification();
-  const [activeTab, setActiveTab] = useState<"all" | "unread" | "read">("all");
-  const [selectedType, setSelectedType] = useState<string>("all");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [currentPage, setCurrentPage] = useState(1);
-  const pageSize = 10;
-
-  // General system notifications (production delays, order updates, etc.)
-  const { data: generalData, isLoading: isLoadingGeneral, refetch: refetchGeneral } = useNotifications({
-    pageNumber: currentPage,
-    pageSize,
-  });
-
-  // Real debt notifications
-  const { data: debtData, isLoading: isLoadingDebt, refetch: refetchDebt } = useDebtNotifications({
-    pageNumber: currentPage,
-    pageSize,
-  });
-
-  const markAsRead = useMarkNotificationAsRead();
-  const markAllAsRead = useMarkAllNotificationsAsRead();
-  const deleteNotification = useDeleteNotification();
-
-  // Reset page when tab changes
   useEffect(() => {
-    setCurrentPage(1);
-  }, [activeTab]);
-
-  // Listen for real-time notifications from SignalR
-  const { connection } = useNotification();
-  
+    if (location.state?.detail) {
+      setDetail(location.state.detail);
+      navigate(location.pathname, { replace: true, state: null });
+    }
+  }, [location, navigate]);
+  const [confirm, setConfirm] = useState<InboxAction | null>(null);
   useEffect(() => {
-    if (!connection) return;
-
-    const handleNewNotification = () => {
-      // Refetch notifications when a new one arrives
-      refetchGeneral();
-      refetchDebt();
-    };
-
-    connection.on("ReceiveNotification", handleNewNotification);
-
-    return () => {
-      connection.off("ReceiveNotification", handleNewNotification);
-    };
-  }, [connection, refetchGeneral, refetchDebt]);
-
-  // Filter and format notifications by combining both general and debt notifications
-  const filteredNotifications = useMemo(() => {
-    const generalList = (generalData?.items || []).map((item) => ({
-      id: item.id,
-      type: (item.type || "alert") as NotificationType,
-      title: item.title,
-      message: item.message,
-      summary: undefined,
-      recipientId: item.recipientId || 0,
-      recipientType: "user" as const,
-      relatedEntityType: item.relatedEntityType || "general",
-      relatedEntityId: item.relatedEntityId,
-      status: "delivered" as const,
-      isRead: !!item.isRead,
-      readAt: item.readAt,
-      createdAt: item.createdAt || new Date().toISOString(),
-      updatedAt: item.updatedAt || new Date().toISOString(),
-      channels: ["in_app" as const],
-      actions: [],
-      data: item.data || {},
-      tags: [],
-    }));
-
-    const debtList = (debtData?.items || []).map((item) => ({
-      id: item.id,
-      type: (item.type || "alert") as NotificationType,
-      title: item.subject || "Thông báo công nợ",
-      message: item.body || "",
-      summary: undefined,
-      recipientId: 0,
-      recipientType: "user" as const,
-      relatedEntityType: "customer",
-      relatedEntityId: undefined,
-      status: "delivered" as const,
-      isRead: !!item.isRead,
-      readAt: undefined,
-      createdAt: item.createdAt || new Date().toISOString(),
-      updatedAt: item.createdAt || new Date().toISOString(),
-      channels: ["in_app" as const],
-      actions: [],
-      data: { customerId: (item as { customerId?: number }).customerId },
-      tags: [],
-    }));
-
-    // Deduplicate by title+createdAt and combine
-    const map = new Map();
-    [...generalList, ...debtList].forEach((n) => {
-      const key = `${n.title}-${n.message}`;
-      if (!map.has(key)) map.set(key, n);
-    });
-    let filtered = Array.from(map.values());
-
-    // Filter by tab
-    if (activeTab === "unread") {
-      filtered = filtered.filter((n) => !n.isRead);
-    } else if (activeTab === "read") {
-      filtered = filtered.filter((n) => n.isRead);
-    }
-
-    // Filter by type
-    if (selectedType !== "all") {
-      filtered = filtered.filter((n) => n.type === selectedType);
-    }
-
-    // Filter by search
-    if (searchQuery) {
-      const query = searchQuery.toLowerCase();
-      filtered = filtered.filter(
-        (n) =>
-          n.title.toLowerCase().includes(query) ||
-          n.message.toLowerCase().includes(query)
-      );
-    }
-
-    // Sort by createdAt descending
-    return filtered.sort(
-      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-    );
-  }, [generalData, debtData, activeTab, selectedType, searchQuery]);
-
-  const unreadCount = useMemo(() => {
-    const generalUnread = (generalData?.items || []).filter((n) => !n.isRead).length;
-    const debtUnread = (debtData?.items || []).filter((n) => !n.isRead).length;
-    return generalUnread + debtUnread;
-  }, [generalData, debtData]);
-
-  const handleMarkAsRead = async (id: number) => {
-    try {
-      await markAsRead.mutateAsync(id);
-      toast.success("Đã đánh dấu đã đọc");
-      refetchGeneral();
-      refetchDebt();
-    } catch (error) {
-      toast.error("Có lỗi xảy ra");
-    }
-  };
-
-  const handleMarkAllAsRead = async () => {
-    try {
-      await markAllAsRead.mutateAsync();
-      toast.success("Đã đánh dấu tất cả đã đọc");
-      refetchGeneral();
-      refetchDebt();
-    } catch (error) {
-      toast.error("Có lỗi xảy ra");
-    }
-  };
-
-  const handleDelete = async (id: number) => {
-    try {
-      await deleteNotification.mutateAsync(id);
-      toast.success("Đã xóa thông báo");
-      refetchGeneral();
-      refetchDebt();
-    } catch (error) {
-      toast.error("Có lỗi xảy ra");
-    }
-  };
-
-  const handleNotificationClick = (notification: any) => {
-    // Open preview if it's a debt notification
-    navigate(`/notifications/${notification.id}/preview`);
-  };
-
-  const formatTime = (dateString: string) => {
-    try {
-      const date = new Date(dateString);
-      return formatDistanceToNow(date, { addSuffix: true });
-    } catch {
-      return dateString;
-    }
-  };
-
-  const getTypeIcon = (type: string) => {
-    const Icon = typeIcons[type as keyof typeof typeIcons] || Bell;
-    return Icon;
-  };
-
-  const getTypeColor = (type: string) => {
-    return typeColors[type] || typeColors.update;
-  };
-
+    const timer = setTimeout(() => { setSearch(input.trim()); setPage(1); }, 300);
+    return () => clearTimeout(timer);
+  }, [input]);
+  const { data, isLoading, isFetching, error, refetch, change, openItem, isConnected } = useInbox({
+    page, size: 15, isRead: tab === 0 ? undefined : tab === 2, search: search || undefined, type: type || undefined,
+  });
+  useEffect(() => {
+    if (data && page !== data.page) setPage(data.page);
+  }, [data, page]);
+  const busy = change.isPending;
+  const types = (data?.types ?? []).map(t => ({ key: (t.debt ? "debt:" : "system:") + t.type, label: typeName(t) }))
+    .sort((a,b) => a.label.localeCompare(b.label, "vi"));
+  const pending = confirm && "item" in confirm ? confirm.item : undefined;
+  const days = confirm?.kind === "cleanup" ? confirm.days : undefined;
+  const allRead = confirm?.kind === "read-all";
+  const title = pending ? "Xóa thông báo này?" : allRead ? "Đánh dấu tất cả là đã đọc?"
+    : days ? "Xóa thông báo cũ hơn " + days + " ngày?" : "Xóa tất cả thông báo đã đọc?";
   return (
-    <div className="container mx-auto p-6 space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
+    <main className="mx-auto max-w-6xl space-y-4 p-3 md:p-5">
+      <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-3xl font-bold text-foreground flex items-center gap-2">
-            <Bell className="h-8 w-8" />
-            Trung tâm thông báo
-            {unreadCount > 0 && (
-              <Badge className="bg-destructive text-destructive-foreground ml-2">
-                {unreadCount} mới
-              </Badge>
-            )}
-            {isConnected && (
-              <Badge variant="outline" className="ml-2 border-green-500 text-green-600">
-                Đang kết nối
-              </Badge>
-            )}
-          </h1>
-          <p className="text-muted-foreground mt-1">
-            Quản lý và xem tất cả thông báo hệ thống
-          </p>
-        </div>
-        <div className="flex gap-2">
-          {unreadCount > 0 && (
-            <Button
-              variant="outline"
-              className="gap-2"
-              onClick={handleMarkAllAsRead}
-              disabled={markAllAsRead.isPending}
-            >
-              <CheckCheck className="h-4 w-4" />
-              Đánh dấu tất cả đã đọc
-            </Button>
-          )}
-        </div>
-      </div>
-
-      {/* Filters */}
-      <Card>
-        <CardContent className="p-4">
-          <div className="flex flex-col md:flex-row gap-4">
-            {/* Tabs */}
-            <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as typeof activeTab)}>
-              <TabsList>
-                <TabsTrigger value="all">Tất cả</TabsTrigger>
-                <TabsTrigger value="unread">
-                  Chưa đọc
-                  {unreadCount > 0 && (
-                    <Badge variant="secondary" className="ml-2">
-                      {unreadCount}
-                    </Badge>
-                  )}
-                </TabsTrigger>
-                <TabsTrigger value="read">Đã đọc</TabsTrigger>
-              </TabsList>
-            </Tabs>
-
-            {/* Search */}
-            <div className="relative flex-1">
-              <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                placeholder="Tìm kiếm thông báo..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="pl-10"
-              />
-              {searchQuery && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="absolute right-1 top-1/2 transform -translate-y-1/2 h-6 w-6 p-0"
-                  onClick={() => setSearchQuery("")}
-                >
-                  <X className="h-4 w-4" />
-                </Button>
-              )}
-            </div>
-
-            {/* Type Filter */}
-            <Select value={selectedType} onValueChange={setSelectedType}>
-              <SelectTrigger className="w-[180px]">
-                <SelectValue placeholder="Loại thông báo" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">Tất cả loại</SelectItem>
-                <SelectItem value="system">Hệ thống</SelectItem>
-                <SelectItem value="assignment">Phân công</SelectItem>
-                <SelectItem value="deadline">Hạn chót</SelectItem>
-                <SelectItem value="approval">Phê duyệt</SelectItem>
-                <SelectItem value="alert">Cảnh báo</SelectItem>
-                <SelectItem value="update">Cập nhật</SelectItem>
-              </SelectContent>
-            </Select>
+          <h1 className="flex items-center gap-2 text-xl font-bold"><Bell className="h-5 w-5" />Trung tâm thông báo</h1>
+          <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
+            <span className={cn("h-2 w-2 rounded-full", isConnected ? "bg-emerald-500" : "bg-amber-500")} />
+            {isConnected ? "Đang kết nối" : "Chưa kết nối trực tiếp"}
+            {data && <span>· {data.unread} chưa đọc</span>}
           </div>
-        </CardContent>
-      </Card>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="outline" disabled={busy || !data?.unread} onClick={() => setConfirm({ kind: "read-all" })}>
+            <CheckCheck className="mr-1 h-4 w-4" />Đọc tất cả
+          </Button>
+          <select aria-label="Dọn thông báo" className={selectClass} disabled={busy || !data} value=""
+            onChange={e => {
+              const option = cleanup.find(([d]) => String(d) === e.target.value);
+              if (option) setConfirm({ kind: "cleanup", days: option[0] });
+            }}>
+            <option value="" disabled>Dọn thông báo</option>
+            {cleanup.map(([d,label]) => <option value={d} key={d}>{label}</option>)}
+          </select>
+        </div>
+      </header>
 
-      {/* Notifications List */}
-      <div className="space-y-3">
-        {isLoadingDebt ? (
-          <Card>
-            <CardContent className="p-6 text-center text-muted-foreground">
-              Đang tải...
-            </CardContent>
-          </Card>
-        ) : filteredNotifications.length === 0 ? (
-          <Card>
-            <CardContent className="p-12 text-center">
-              <Bell className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
-              <p className="text-lg font-medium text-muted-foreground">
-                Không có thông báo nào
-              </p>
-              <p className="text-sm text-muted-foreground mt-2">
-                {searchQuery || selectedType !== "all" || activeTab !== "all"
-                  ? "Thử thay đổi bộ lọc để xem thêm thông báo"
-                  : "Bạn sẽ nhận được thông báo ở đây khi có sự kiện mới"}
-              </p>
-            </CardContent>
-          </Card>
-        ) : (
-          filteredNotifications.map((notification) => {
-            const Icon = getTypeIcon(notification.type);
-            const colorClass = getTypeColor(notification.type);
-
-            return (
-              <Card
-                key={notification.id}
-                className={`transition-all hover:shadow-md ${
-                  !notification.isRead
-                    ? "bg-primary/5"
-                    : "opacity-75"
-                }`}
-              >
-                <CardContent className="p-4">
-                  <div className="flex items-start gap-4">
-                    {/* Icon */}
-                    <div className={`p-2 rounded-lg ${colorClass} flex-shrink-0`}>
-                      <Icon className="h-5 w-5" />
-                    </div>
-
-                    {/* Content */}
-                    <div className="flex-1 space-y-2 min-w-0">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex-1 min-w-0">
-                          <h3 className="font-semibold text-base line-clamp-1">
-                            {notification.title}
-                          </h3>
-                          <p className="text-sm text-muted-foreground mt-1 line-clamp-2">
-                            {notification.message}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-2 flex-shrink-0">
-                          {!notification.isRead && (
-                            <Badge
-                              variant="outline"
-                              className="bg-primary text-primary-foreground border-primary"
-                            >
-                              Mới
-                            </Badge>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Footer */}
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-4 text-xs text-muted-foreground">
-                          <span className="flex items-center gap-1">
-                            <Clock className="h-3 w-3" />
-                            {formatTime(notification.createdAt)}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {!notification.isRead && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="h-7 px-2"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (notification.id) handleMarkAsRead(notification.id);
-                              }}
-                            >
-                              <Eye className="h-3 w-3 mr-1" />
-                              Đánh dấu đã đọc
-                            </Button>
-                          )}
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="h-7 px-2 text-destructive hover:text-destructive"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (notification.id) handleDelete(notification.id);
-                            }}
-                          >
-                            <Trash2 className="h-3 w-3" />
-                          </Button>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            );
-          })
-        )}
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-card p-2.5">
+        <div className="flex rounded-lg bg-muted p-1">
+          {tabs.map((text,i) => <button key={text} aria-pressed={tab === i}
+            onClick={() => { setTab(i); setPage(1); }}
+            className={cn("rounded-md px-3 py-1.5 text-sm", tab === i ? "bg-background font-semibold shadow-sm" : "text-muted-foreground")}>{text}</button>)}
+        </div>
+        <label className="relative min-w-[180px] flex-1">
+          <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+          <Input type="search" value={input} onChange={e => setInput(e.target.value)} className="h-9 pl-9"
+            placeholder="Tìm nội dung, mã bài…" aria-label="Tìm thông báo" />
+        </label>
+        <select className={cn(selectClass, "max-w-full")} aria-label="Loại thông báo" value={type}
+          onChange={e => { setType(e.target.value); setPage(1); }}>
+          <option value="">Tất cả loại</option>
+          {type && !types.some(t => t.key === type) && <option value={type}>Loại đã chọn</option>}
+          {types.map(t => <option key={t.key} value={t.key}>{t.label}</option>)}
+        </select>
       </div>
 
-      {/* Pagination */}
-      {debtData && debtData.total > pageSize && (
-        <div className="flex justify-center items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-            disabled={currentPage === 1}
-          >
-            Trước
-          </Button>
-          <span className="text-sm text-muted-foreground">
-            Trang {currentPage} / {debtData.totalPages}
-          </span>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() =>
-              setCurrentPage((p) =>
-                Math.min(
-                  debtData.totalPages,
-                  p + 1
-                )
-              )
-            }
-            disabled={
-              currentPage >= debtData.totalPages
-            }
-          >
-            Sau
-          </Button>
+      <section className="divide-y overflow-hidden rounded-xl border bg-card" aria-busy={isFetching}>
+        {error ? <div role="alert" className="space-y-2 p-6 text-center text-sm text-destructive">
+          <p>{inboxError(error, "tải thông báo")}</p><Button variant="outline" onClick={() => refetch()}>Tải lại</Button>
+        </div> : isLoading ? <p className="p-8 text-center">Đang tải thông báo…</p> :
+          !data?.items.length ? <div className="p-10 text-center text-sm text-muted-foreground">Không có thông báo phù hợp.</div> :
+          data.items.map(n => {
+            const late = urgent(n);
+            const Icon = late ? AlertTriangle : n.debt ? FileText : Bell;
+            const date = new Date(n.createdAt);
+            return <article key={itemKey(n)} className={cn("flex items-center gap-1 border-l-[3px] pr-2 hover:bg-muted/60",
+              n.isRead ? "border-l-transparent" : "border-l-primary bg-primary/5", late && !n.isRead && "border-l-red-500 bg-red-50/60")}>
+              <button className="flex min-w-0 flex-1 items-start gap-3 px-3 py-3 text-left" onClick={() => openItem(n, () => setDetail(n))}>
+                <span className={cn("mt-0.5 rounded-lg p-2", late ? "bg-red-100 text-red-700" : n.isRead ? "bg-muted text-muted-foreground" : "bg-amber-100 text-amber-800")}><Icon className="h-4 w-4" /></span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    {!n.isRead && <span aria-label="Chưa đọc" className="h-2 w-2 rounded-full bg-primary" />}
+                    <span className={cn("break-words text-sm", n.isRead ? "font-medium" : "font-bold", late && "text-red-700")}>{n.title || typeName(n)}</span>
+                    {late && <span className="rounded bg-red-100 px-1.5 py-0.5 text-[11px] font-semibold text-red-800">Cần xử lý</span>}
+                    <time className="ml-auto flex items-center gap-1 text-xs text-muted-foreground" title={date.toLocaleString("vi-VN")}>
+                      <Clock3 className="h-3 w-3" />{isNaN(date.getTime()) ? "Chưa rõ thời gian" : formatDistanceToNow(date, { locale: vi, addSuffix: true })}
+                    </time>
+                  </span>
+                  <span className="mt-0.5 line-clamp-2 break-words text-[13px] text-foreground/80">{n.message}</span>
+                </span>
+              </button>
+              <div className="flex w-16 shrink-0 justify-end">
+                {!n.isRead && <Button variant="ghost" size="icon" className="h-8 w-8" title="Đánh dấu đã đọc" aria-label="Đánh dấu đã đọc"
+                  disabled={busy} onClick={() => change.mutate({ kind: "read", item: n })}><Check className="h-4 w-4" /></Button>}
+                <Button variant="ghost" size="icon" className="h-8 w-8 text-red-600 hover:bg-red-50 hover:text-red-800" title="Xóa thông báo" aria-label="Xóa thông báo"
+                  disabled={busy} onClick={() => setConfirm({ kind: "hide", item: n })}><Trash2 className="h-4 w-4" /></Button>
+              </div>
+            </article>;
+          })}
+      </section>
+      {data && <footer className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
+        <span>{data.total} thông báo</span>
+        <div className="flex items-center gap-3">
+          <Button variant="outline" size="icon" aria-label="Trang trước" disabled={data.page <= 1} onClick={() => setPage(data.page - 1)}><ChevronLeft className="h-4 w-4" /></Button>
+          Trang {data.page} / {data.totalPages}
+          <Button variant="outline" size="icon" aria-label="Trang sau" disabled={data.page >= data.totalPages} onClick={() => setPage(data.page + 1)}><ChevronRight className="h-4 w-4" /></Button>
         </div>
-      )}
-    </div>
+      </footer>}
+
+      <Dialog open={!!detail} onOpenChange={open => !open && setDetail(null)}>
+        <DialogContent><DialogHeader><DialogTitle>{detail?.title || "Thông báo"}</DialogTitle>
+          <DialogDescription className="max-h-[60vh] overflow-auto whitespace-pre-wrap break-words">{detail?.message}</DialogDescription>
+        </DialogHeader></DialogContent>
+      </Dialog>
+      <Dialog open={!!confirm} onOpenChange={open => { if (!open && !busy) { change.reset(); setConfirm(null); } }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{title}</DialogTitle>
+            <DialogDescription>
+              {pending ? (pending.debt ? "Công nợ" : "Hệ thống") + " · #" + pending.id + " · " + new Date(pending.createdAt).toLocaleString("vi-VN")
+                : "Áp dụng cho tất cả các trang, cả thông báo hệ thống và công nợ, kể cả ngoài bộ lọc hiện tại."}
+            </DialogDescription>
+          </DialogHeader>
+          {pending && <div className="max-h-40 overflow-auto break-words rounded-lg bg-muted p-3 text-sm"><strong>{pending.title}</strong><p>{pending.message}</p></div>}
+          {!!days && <p className="font-semibold text-red-700">Bao gồm cả thông báo chưa đọc đã quá {days} ngày.</p>}
+          <p className="text-sm">{allRead ? "Chỉ thay đổi trạng thái đọc của bạn." : "Chỉ xóa khỏi hộp thư của bạn. Dữ liệu nghiệp vụ và thông báo của người khác vẫn được giữ nguyên."}</p>
+          {change.error && <p className="text-sm text-destructive" role="alert">{inboxError(change.error, allRead ? "đánh dấu đã đọc" : "xóa thông báo")}</p>}
+          <DialogFooter>
+            <Button variant="outline" disabled={busy} onClick={() => { change.reset(); setConfirm(null); }}>Hủy</Button>
+            <Button variant={allRead ? "default" : "destructive"} disabled={busy} onClick={() => confirm && change.mutate(confirm, { onSuccess: () => setConfirm(null) })}>
+              {busy ? "Đang xử lý…" : allRead ? "Đánh dấu đã đọc" : "Xác nhận xóa"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </main>
   );
 }
-
-export default NotificationCenter;

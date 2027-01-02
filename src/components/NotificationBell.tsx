@@ -1,75 +1,28 @@
-import React, { useState, useEffect } from "react";
-import { Bell, MoreHorizontal, Check, ExternalLink } from "lucide-react";
+import { useState } from "react";
+import { Bell, MoreHorizontal } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
-import { useNotifications, useMarkAllNotificationsAsRead, useMarkNotificationAsRead } from "@/hooks/use-notifications";
-import { useNotification } from "@/hooks/use-notification";
+import { useInbox, itemKey, inboxError, typeName } from "@/hooks/use-inbox";
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
 import { formatDistanceToNow } from "date-fns";
 import { vi } from "date-fns/locale";
-
-import { toast } from "sonner";
 
 function NotificationBell() {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<"all" | "unread">("all");
 
-  // Single query for both list AND count
-  const { data, isLoading, refetch } = useNotifications({ 
-    pageSize: 15,
+  const { data, isLoading, error, openItem, change } = useInbox({
+    page: 1, size: 15, isRead: tab === "unread" ? false : undefined,
   });
-
-  const markAllAsRead = useMarkAllNotificationsAsRead();
-  const markAsRead = useMarkNotificationAsRead();
-  const { connection } = useNotification();
-
-  const allNotifications = data?.items ?? [];
-  const notifications = tab === "unread" 
-    ? allNotifications.filter((n) => !n.isRead)
-    : allNotifications;
-  const unreadCount = allNotifications.filter((n) => !n.isRead).length;
-
-  // Real-time SignalR listener
-  useEffect(() => {
-    if (!connection) return;
-
-    const handleNewNotification = () => {
-      refetch();
-    };
-
-    connection.on("ReceiveNotification", handleNewNotification);
-
-    return () => {
-      connection.off("ReceiveNotification", handleNewNotification);
-    };
-  }, [connection, refetch]);
-
-  const handleDoubleClick = async (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    try {
-      await markAllAsRead.mutateAsync();
-    } catch (err) {
-      // Error is handled by mutation onError
-    }
-  };
-
-  const handleMarkAsRead = async (id: number) => {
-    try {
-      await markAsRead.mutateAsync(id);
-      toast.success("Đã đánh dấu đã đọc");
-    } catch (err) {
-      // Error is handled by mutation onError
-    }
-  };
+  const notifications = data?.items ?? [];
+  const unreadCount = data?.unread ?? 0;
 
   const handleNavigate = (path: string) => {
     setOpen(false);
@@ -79,8 +32,7 @@ function NotificationBell() {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <div
-          onDoubleClick={handleDoubleClick}
+        <button type="button" aria-label="Thông báo"
           className="relative transition-all hover:bg-secondary/80 cursor-pointer flex items-center justify-center h-10 w-10 rounded-full bg-secondary select-none outline-none"
           title="Thông báo"
         >
@@ -96,7 +48,7 @@ function NotificationBell() {
               {unreadCount > 99 ? "99+" : unreadCount}
             </span>
           )}
-        </div>
+        </button>
       </PopoverTrigger>
       
       <PopoverContent className="w-96 p-0 shadow-2xl rounded-xl border-none bg-background/95 backdrop-blur-md overflow-hidden" align="end">
@@ -104,7 +56,7 @@ function NotificationBell() {
         <div className="p-4 flex items-center justify-between border-b bg-background/50">
           <h3 className="text-xl font-bold tracking-tight">Thông báo</h3>
           <div className="flex gap-1">
-            <Button variant="ghost" size="icon" className="h-8 w-8 rounded-full">
+            <Button aria-label="Mở trung tâm thông báo" onClick={() => handleNavigate("/notifications")} variant="ghost" size="icon" className="h-8 w-8 rounded-full">
               <MoreHorizontal className="h-4 w-4" />
             </Button>
           </div>
@@ -149,7 +101,7 @@ function NotificationBell() {
               </button>
             </div>
 
-            {isLoading ? (
+            {error ? <p role="alert" className="p-3 text-sm text-destructive">{inboxError(error, "tải thông báo")}</p> : isLoading ? (
               <div className="p-8 text-center text-muted-foreground text-sm italic">
                 Đang tải thông báo...
               </div>
@@ -162,33 +114,37 @@ function NotificationBell() {
               </div>
             ) : (
               notifications.map((notif) => (
-                <div
-                  key={notif.id}
-                  onClick={() => notif.id && !notif.isRead && handleMarkAsRead(notif.id)}
-                  className="group relative flex gap-3 p-3 rounded-lg hover:bg-accent/50 transition-colors cursor-pointer"
+                <button type="button"
+                  key={itemKey(notif)}
+                  disabled={change.isPending}
+                  onClick={() => {
+                    setOpen(false);
+                    openItem(notif, () => navigate("/notifications", { state: { detail: notif } }));
+                  }}
+                  className="group relative flex w-full text-left gap-3 p-3 rounded-lg hover:bg-accent/50 transition-colors cursor-pointer"
                 >
-                  <div className="flex-1 space-y-1 pr-4">
-                    <p className={cn(
+                  <span className="flex-1 space-y-1 pr-4">
+                    <span className={cn(
                       "text-sm leading-snug line-clamp-3",
                       !notif.isRead ? "font-bold text-foreground" : "text-muted-foreground"
                     )}>
-                      <span className="font-extrabold text-foreground">{notif.title || "Thông báo"}: </span>
+                      <span className="font-extrabold text-foreground">{notif.title || typeName(notif)}: </span>
                       {notif.message}
-                    </p>
-                    <p className={cn(
+                    </span>
+                    <span className={cn(
                       "text-xs font-medium",
                       !notif.isRead ? "text-blue-600" : "text-muted-foreground"
                     )}>
                       {notif.createdAt ? formatDistanceToNow(new Date(notif.createdAt), { addSuffix: true, locale: vi }) : "Vừa xong"}
-                    </p>
-                  </div>
+                    </span>
+                  </span>
 
                   {!notif.isRead && (
-                    <div className="absolute right-3 top-1/2 -translate-y-1/2">
-                      <div className="h-2.5 w-2.5 bg-blue-600 rounded-full" />
-                    </div>
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2">
+                      <span className="block h-2.5 w-2.5 bg-blue-600 rounded-full" />
+                    </span>
                   )}
-                </div>
+                </button>
               ))
             )}
           </div>

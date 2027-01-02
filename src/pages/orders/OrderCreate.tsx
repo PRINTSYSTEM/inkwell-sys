@@ -1,3 +1,4 @@
+import { ScrapRateInput, DEFAULT_SCRAP_RATE } from "@/components/customers/ScrapRateInput";
 import { useState, useMemo, useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -221,7 +222,7 @@ export default function OrderCreatePage() {
     type: "company" as "company" | "retail",
     companyName: "",
     address: "",
-    scrapRate: 0.005,
+    scrapRate: DEFAULT_SCRAP_RATE as number | null,
   });
   const { mutateAsync: createCustomer, isPending: isCreatingCustomer } =
     useCreateCustomer();
@@ -253,6 +254,10 @@ export default function OrderCreatePage() {
   };
 
   const handleCreateCustomer = async () => {
+    if (newCustomerForm.scrapRate != null && (newCustomerForm.scrapRate < 0 || newCustomerForm.scrapRate >= 1)) {
+      toast.error("Tỷ lệ bù hao phải từ 0 đến dưới 1");
+      return;
+    }
     if (!newCustomerForm.name.trim() || !newCustomerForm.companyName.trim()) {
       toast.error("Vui lòng điền đầy đủ thông tin bắt buộc (Tên khách hàng và Tên công ty)");
       return;
@@ -267,7 +272,7 @@ export default function OrderCreatePage() {
         type: newCustomerForm.type,
         maxDebt: 50000000,
         // Use form value when available, otherwise default to 0.005
-        scrapRate: newCustomerForm.scrapRate ?? 0.005,
+        scrapRate: newCustomerForm.scrapRate ?? DEFAULT_SCRAP_RATE,
       };
 
       // Debug: log payload to verify scrapRate value sent
@@ -296,7 +301,7 @@ export default function OrderCreatePage() {
           type: "company",
           companyName: "",
           address: "",
-          scrapRate: 0.005,
+          scrapRate: DEFAULT_SCRAP_RATE,
         });
       }
     } catch (error) {
@@ -1242,6 +1247,13 @@ export default function OrderCreatePage() {
               />
             </div>
             <div className="space-y-2">
+              <Label>Tỷ lệ bù hao</Label>
+              <ScrapRateInput
+                value={newCustomerForm.scrapRate}
+                onChange={(scrapRate) => setNewCustomerForm((prev) => ({ ...prev, scrapRate }))}
+              />
+            </div>
+            <div className="space-y-2">
               <Label>Địa chỉ</Label>
               <Textarea
                 placeholder="Nhập địa chỉ"
@@ -1268,7 +1280,7 @@ export default function OrderCreatePage() {
                   type: "company",
                   companyName: "",
                   address: "",
-                  scrapRate: 0.005,
+                  scrapRate: DEFAULT_SCRAP_RATE,
                 });
               }}
             >

@@ -1,3 +1,4 @@
+import { ScrapRateInput, DEFAULT_SCRAP_RATE } from "@/components/customers/ScrapRateInput";
 import { useEffect, useMemo } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -42,7 +43,7 @@ const baseFormSchema = z.object({
   taxCode: z.string().optional(),
   address: z.string().optional(),
   type: z.enum(["retail", "company"]),
-  scrapRate: z.number().min(0, "Tỷ lệ bù hao không được âm").optional(),
+  scrapRate: z.number().min(0, "Tỷ lệ bù hao không được âm").lt(1, "Tỷ lệ bù hao phải dưới 1").nullish(),
 });
 
 // Helper function để thêm validation cho companyName khi type là company
@@ -100,7 +101,7 @@ export function EditCustomerModal({
 
   type FormValues = z.infer<typeof formSchema>;
 
-  const defaultValues: Partial<FormValues> = {
+  const defaultValues: FormValues = {
     name: customer.name ?? "",
     companyName: customer.companyName ?? "",
     representativeName: customer.representativeName ?? "",
@@ -109,14 +110,18 @@ export function EditCustomerModal({
     taxCode: customer.taxCode ?? "",
     address: customer.address ?? "",
     type: "company",
-    scrapRate: customer.scrapRate ?? 0,
+    scrapRate: customer.scrapRate ?? null,
     maxDebt: customer.maxDebt ?? 0,
   };
 
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema),
-    defaultValues,
+    values: defaultValues,
   });
+
+  useEffect(() => {
+    if (!open) form.reset();
+  }, [open, form]);
 
   const customerType = form.watch("type");
 
@@ -133,6 +138,10 @@ export function EditCustomerModal({
       phone: values.phone?.trim() === "" ? null : values.phone,
       email: values.email?.trim() === "" ? null : values.email,
     };
+
+    if (values.scrapRate == null || values.scrapRate === customer.scrapRate) {
+      delete data.scrapRate;
+    }
 
     if (values.maxDebt === customer.maxDebt) {
       delete data.maxDebt;
@@ -279,17 +288,11 @@ export function EditCustomerModal({
                 <FormItem>
                   <FormLabel className="text-xs">Tỷ lệ bù hao</FormLabel>
                   <FormControl>
-                    <div className="flex items-center gap-2">
-                      <Input
-                        type="number"
-                        {...field}
-                        onChange={(e) => field.onChange(Number(e.target.value))}
-                        className="h-9 flex-1"
-                      />
-                      <span className="text-sm font-medium text-muted-foreground shrink-0">
-                        ≈ {Math.round((Number(field.value) || 0) * 10000) / 100}%
-                      </span>
-                    </div>
+                    <ScrapRateInput
+                      value={field.value}
+                      fallback={customer.scrapRate ?? DEFAULT_SCRAP_RATE}
+                      onChange={field.onChange}
+                    />
                   </FormControl>
                   <FormMessage />
                 </FormItem>

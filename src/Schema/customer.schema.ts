@@ -122,6 +122,7 @@ export type CustomerDebtSummaryResponse = z.infer<
 // This is CustomerOrderHistoryResponse in generated
 export const CustomerOrdersResponseSchema = z
   .object({
+    vatRate: z.number().optional(),
     orderId: IdSchema.optional(),
     orderCode: z.string().nullable().optional(),
     invoiceNumber: z.string().nullable().optional(),

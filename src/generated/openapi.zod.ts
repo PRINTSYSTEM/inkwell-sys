@@ -763,6 +763,7 @@ const OrderHistoryDetailResponse = z
   .partial();
 const CustomerOrderHistoryResponse = z
   .object({
+    vatRate: z.number(),
     orderId: z.number().int(),
     orderCode: z.string().nullable(),
     invoiceNumber: z.string().nullable(),
@@ -2249,6 +2250,7 @@ const InvoiceOrderResponse = z
   .partial();
 const InvoiceItemResponse = z
   .object({
+    designCode: z.string().nullish(),
     id: z.number().int(),
     deliveryLineId: z.number().int().nullable(),
     orderDetailId: z.number().int().nullable(),
@@ -2340,6 +2342,9 @@ const InvoiceSummaryStatsResponse = z
   .partial();
 const BillableItemResponse = z
   .object({
+    fixedLineTotal: z.number().nullish(),
+    fixedLineQuantity: z.number().int().nullish(),
+    vatRate: z.number().nullable(),
     deliveryLineId: z.number().int(),
     deliveryNoteId: z.number().int(),
     deliveryNoteCode: z.string().nullable(),

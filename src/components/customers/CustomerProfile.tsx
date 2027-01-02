@@ -1,3 +1,4 @@
+import { ScrapRateInput, DEFAULT_SCRAP_RATE } from "@/components/customers/ScrapRateInput";
 import { useState } from "react";
 import {
   Phone,
@@ -60,7 +61,7 @@ export function CustomerProfile({
     phone: customer.phone || "",
     email: customer.email || "",
     address: customer.address || "",
-    scrapRate: customer.scrapRate ?? 0,
+    scrapRate: customer.scrapRate ?? null,
     currentDebt: customer.currentDebt ?? 0,
     maxDebt: customer.maxDebt ?? 0,
   });
@@ -69,6 +70,10 @@ export function CustomerProfile({
     useUpdateCustomer();
 
   const handleSave = async () => {
+    if (formData.scrapRate != null && (formData.scrapRate < 0 || formData.scrapRate >= 1)) {
+      toast.error("Tỷ lệ bù hao phải từ 0 đến dưới 1");
+      return;
+    }
     try {
       await updateCustomer({
         id: customer.id,
@@ -81,7 +86,7 @@ export function CustomerProfile({
           taxCode: formData.taxCode,
           address: formData.address,
           type: customer.type,
-          scrapRate: formData.scrapRate,
+          scrapRate: formData.scrapRate === customer.scrapRate ? undefined : formData.scrapRate ?? undefined,
           maxDebt: formData.maxDebt,
         },
       });
@@ -101,7 +106,7 @@ export function CustomerProfile({
       phone: customer.phone || "",
       email: customer.email || "",
       address: customer.address || "",
-      scrapRate: customer.scrapRate ?? 0,
+      scrapRate: customer.scrapRate ?? null,
       currentDebt: customer.currentDebt ?? 0,
       maxDebt: customer.maxDebt ?? 0,
     });
@@ -170,7 +175,10 @@ export function CustomerProfile({
                   variant="ghost"
                   size="icon"
                   className="h-8 w-8 text-muted-foreground hover:text-primary"
-                  onClick={() => setIsEditing(true)}
+                  onClick={() => {
+                    setFormData((current) => ({ ...current, scrapRate: customer.scrapRate ?? null }));
+                    setIsEditing(true);
+                  }}
                 >
                   <Edit2 className="h-4 w-4" />
                 </Button>
@@ -459,23 +467,11 @@ export function CustomerProfile({
                       Tỷ lệ bù hao
                     </p>
                     {isEditing ? (
-                      <div className="flex items-center gap-2 mt-1">
-                        <Input
-                          type="number"
-                          value={formData.scrapRate}
-                          onChange={(e) =>
-                            setFormData({
-                              ...formData,
-                              scrapRate: Number(e.target.value),
-                            })
-                          }
-                          className="h-8 flex-1"
-                          placeholder="Nhập tỷ lệ bù hao"
-                        />
-                        <span className="text-sm font-medium text-muted-foreground shrink-0">
-                          ≈ {Math.round((formData.scrapRate || 0) * 10000) / 100}%
-                        </span>
-                      </div>
+                      <ScrapRateInput
+                        value={formData.scrapRate}
+                        fallback={customer.scrapRate ?? DEFAULT_SCRAP_RATE}
+                        onChange={(scrapRate) => setFormData({ ...formData, scrapRate })}
+                      />
                     ) : (
                       <p
                         className={cn(
@@ -483,9 +479,9 @@ export function CustomerProfile({
                           isDesignRole ? "text-xl font-bold" : "text-sm",
                         )}
                       >
-                        {customer.scrapRate
-                          ? `${customer.scrapRate} (≈ ${Math.round((customer.scrapRate || 0) * 10000) / 100}%)`
-                          : "0 (≈ 0%)"}
+                        {customer.scrapRate != null
+                          ? `${customer.scrapRate} (≈ ${Math.round(customer.scrapRate * 100000) / 1000}%)`
+                          : "Mặc định (0,5%)"}
                       </p>
                     )}
                   </div>
